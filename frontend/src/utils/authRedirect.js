@@ -4,6 +4,20 @@ import { authService } from '../services/authService';
 const PENDING_INVITE_KEY = 'pendingInvite';
 const PENDING_TEL_KEY    = 'pendingTel';
 const CHATBOT_CTX_KEY    = 'chatbotComplexCtx';
+const RETURN_TO_KEY      = 'postAuthReturnTo';
+
+/**
+ * Página a la que volver después de iniciar sesión (p. ej. el chat de turnos al que se llegó
+ * desde el link del chatbot de WhatsApp). Solo rutas internas ("/…", nunca "//…" ni URLs).
+ */
+export function storeReturnTo(path) {
+  if (typeof path === 'string' && /^\/(?!\/)/.test(path)) sessionStorage.setItem(RETURN_TO_KEY, path);
+}
+function consumeReturnTo() {
+  const p = sessionStorage.getItem(RETURN_TO_KEY);
+  sessionStorage.removeItem(RETURN_TO_KEY);
+  return p && /^\/(?!\/)/.test(p) ? p : null;
+}
 
 // Guarda el token de invitación para reclamarlo después de autenticarse.
 // Se usa cuando un usuario abre un link /invite/:token sin estar logueado.
@@ -58,6 +72,10 @@ export async function resolvePostAuthRoute(user) {
       // Invitación inválida o revocada → continuar con el flujo normal
     }
   }
+
+  // Volver a la página que pidió iniciar sesión (chat de turnos por WhatsApp Web)
+  const volver = consumeReturnTo();
+  if (volver) return volver;
 
   // Llegada desde el chatbot de WhatsApp: vincular al complejo y guardar teléfono.
   const ctx = getChatbotContext();

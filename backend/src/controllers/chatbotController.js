@@ -792,6 +792,9 @@ async function procesarMensaje(ctx, msg) {
     const { clubId } = ctx;
     // Permisos por módulo del número: el chatbot es el módulo "reservas". Sin permiso no se procesa el evento.
     ctx.mod = await waModulos.permisosDe(clubId).catch(() => ({}));
+    // Canal "WhatsApp Web" interno (chat de la aplicación): no pasa por el número de WhatsApp del
+    // club, así que el permiso de módulos del número no aplica a las reservas.
+    if (ctx.canal === 'web') ctx.mod = { ...ctx.mod, reservas: true };
     if (!ctx.mod.reservas) {
       console.warn(`[WhatsApp][módulos] mensaje entrante IGNORADO · club ${clubId} · módulo "reservas" no autorizado para este número`);
       return;
@@ -806,8 +809,9 @@ async function procesarMensaje(ctx, msg) {
     console.log(`[WhatsApp] ← ${ctx.origen} → complejo ${clubId} "${complejoNombre}" · de ${from} · tipo=${msgType}` +
       (msgType === 'text' ? ` · texto="${msg.text?.body}"` : ''));
 
-    // Renueva la ventana de servicio de 24 h (define texto libre vs plantilla).
-    waWindow.registrarInbound(clubId, from).catch(() => {});
+    // Renueva la ventana de servicio de 24 h (define texto libre vs plantilla). Solo WhatsApp real:
+    // el chat web no abre la ventana del número del club.
+    if (ctx.canal !== 'web') waWindow.registrarInbound(clubId, from).catch(() => {});
 
     // ¿Responde a un pedido de confirmación de asistencia? (cualquier mensaje confirma;
     // "no"/"cancelar" cancela). "cancelar #N" sigue yendo al flujo de cancelación.
@@ -828,10 +832,11 @@ async function procesarMensaje(ctx, msg) {
         return;
       }
 
-      // Selección numérica del menú principal (1 / 2 / 3 / 4), igual que tocar la lista.
-      if (['1', '2', '3', '4', ...(actividadesOn(ctx) ? ['5', '6'] : [])].includes(text)) {
-        if (text === '5') { await _sendActividadesMenu(ctx, from); return; }
-        if (text === '6') { await _sendMisActividades(ctx, from); return; }
+      // Selección numérica del menú principal (1 a 5), igual que tocar la lista.
+      if (['1', '2', '3', '4', '5', ...(actividadesOn(ctx) ? ['6', '7'] : [])].includes(text)) {
+        if (text === '5') { await _sendChatWeb(ctx, from); return; }
+        if (text === '6') { await _sendActividadesMenu(ctx, from); return; }
+        if (text === '7') { await _sendMisActividades(ctx, from); return; }
         if (text === '1') { await _sendContactButton(ctx, from); return; }
         if (text === '2') { await _sendWebButton(ctx, from); return; }
         if (text === '4') { await _sendMisTurnos(ctx, from); return; }
@@ -916,6 +921,10 @@ async function procesarMensaje(ctx, msg) {
       }
       if (replyId === 'menu_misturnos') {
         await _sendMisTurnos(ctx, from);
+        return;
+      }
+      if (replyId === 'menu_waweb') {
+        await _sendChatWeb(ctx, from);
         return;
       }
       // Botones viejos de 5/6 (mensajes ya enviados) con la opción apagada → menú principal
@@ -1119,9 +1128,10 @@ async function _sendWelcome(ctx, to) {
       { id: 'menu_web',       title: '2. Turnos por la Web',  description: 'Reservá desde la web' },
       { id: 'menu_turnos',    title: '3. Turnos por WhatsApp', description: 'Sacá tu turno acá mismo' },
       { id: 'menu_misturnos', title: '4. Ver mis turnos',     description: 'Consultá tus turnos agendados' },
+      { id: 'menu_waweb',     title: '5. Turnos WhatsApp Web', description: 'Sacá tu turno en el chat de la web' },
       ...(actividadesOn(ctx) ? [
-        { id: 'menu_actividades', title: '5. Escuelas y torneos', description: 'Escuelas, profesores y torneos' },
-        { id: 'menu_mishorarios', title: '6. Mis clases/torneos', description: 'Tus horarios de escuela y torneos' },
+        { id: 'menu_actividades', title: '6. Escuelas y torneos', description: 'Escuelas, profesores y torneos' },
+        { id: 'menu_mishorarios', title: '7. Mis clases/torneos', description: 'Tus horarios de escuela y torneos' },
       ] : []),
     ],
   }));
@@ -1314,6 +1324,21 @@ async function _sendWebButton(ctx, to) {
 }
 
 /** Botón "Comunicate con la cancha": chat con el número configurado (o aviso si no hay). */
+/**
+ * Opción 5 · "Sacar turnos por WhatsApp Web": link al chat de turnos dentro de la aplicación
+ * (mismo flujo y mismas reglas que este chatbot, ver services/chat/webChatService.js).
+ * Si la persona ya está en el chat web, arranca directamente el flujo de turnos.
+ */
+async function _sendChatWeb(ctx, to) {
+  pendingName.delete(to);
+  if (ctx.canal === 'web') { await _sendDaysMenu(ctx, to); return; }
+  const send = p => wa.sendMessage(p, ctx.creds);
+  await send(webLinkText(to, frontendUrl(`chat-turnos/${ctx.clubId}`), {
+    titulo: '💬 *Turnos por WhatsApp Web*',
+    intro: 'Sacá tu turno desde el chat de la web (iniciá sesión con tu cuenta):',
+  }));
+}
+
 async function _sendContactButton(ctx, to) {
   const send = p => wa.sendMessage(p, ctx.creds);
   const complex = await Complex.findByPk(ctx.clubId, { attributes: ['whatsapp_contacto'] });
@@ -1645,7 +1670,10 @@ async function _handleConfirm(ctx, from, slotRaw) {
   const t = await sequelize.transaction();
   let booking, field, complex, hora_fin, monto;
   try {
-    field = await Field.findByPk(fieldId, { transaction: t });
+    // Lock de la CANCHA: serializa las confirmaciones simultáneas de la misma cancha (WhatsApp y chat
+    // web). Sin esto, si el horario todavía no tenía fila en time_slots, dos confirmaciones pasaban el
+    // control de "ocupado" y el upsert de la segunda pisaba a la primera (doble reserva).
+    field = await Field.findByPk(fieldId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!field) {
       await t.rollback();
       await send({ to: from, type: 'text', text: { body: '⚠️ Cancha no encontrada.' } });
@@ -2017,6 +2045,12 @@ async function _handleTextCancel(ctx, from, bookingId) {
 
 module.exports = {
   procesarMensaje,
+  // Canal web (services/chat/webChatService): inicio del flujo y estado "esperando nombre" persistible
+  _sendDaysMenu,
+  _pendiente: {
+    get: (k) => pendingName.get(k) || null,
+    set: (k, v) => (v ? pendingName.set(k, { ...v, ts: Date.now() }) : pendingName.delete(k)),
+  },
   getDays,
   getSchedules,
   confirmBooking,

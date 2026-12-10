@@ -21,6 +21,7 @@ import AdminDashboard     from './pages/admin/AdminDashboard';
 import InvitePage         from './pages/InvitePage';
 import PrivacyPage        from './pages/PrivacyPage';
 import ProtectedRoute     from './components/ProtectedRoute';
+import ChatTurnosPage     from './pages/player/ChatTurnosPage';
 import PWABadge           from './components/PWABadge';
 import { TorneosListPage, TorneoPublicPage, TorneoTicketPage } from './pages/torneos/TorneoPublicPages';
 import { OrganizadorLogin, OrganizadorPanel } from './pages/organizador/OrganizadorPages';
@@ -101,6 +102,8 @@ export default function App() {
       <Route path="/canchas/:id" element={
         <ProtectedRoute><ComplexSlotsPage /></ProtectedRoute>
       } />
+      {/* Turnos por WhatsApp Web: chat con el chatbot del complejo (pide login y vuelve acá) */}
+      <Route path="/chat-turnos/:complexId" element={<ChatTurnosPage />} />
       <Route path="/mis-turnos" element={
         <ProtectedRoute><MyBookingsPage /></ProtectedRoute>
       } />

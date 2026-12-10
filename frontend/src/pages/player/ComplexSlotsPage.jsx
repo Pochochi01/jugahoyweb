@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
-import { MapPin, ChevronLeft, ChevronRight, ChevronDown, CalendarDays, Star, CheckCircle, XCircle, RefreshCw, Link2, Clock, Building2, LayoutGrid, X, Bell, Hourglass } from 'lucide-react';
+import { MapPin, ChevronLeft, ChevronRight, ChevronDown, CalendarDays, Star, CheckCircle, XCircle, RefreshCw, Link2, Clock, Building2, LayoutGrid, X, Bell, Hourglass, MessageCircle } from 'lucide-react';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
 import { publicService } from '../../services/publicService';
@@ -292,6 +292,10 @@ export default function ComplexSlotsPage() {
                     Escuelas, profesores y torneos <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </Link>
                 </div>
+                {/* Turnos por WhatsApp Web: el mismo chatbot de WhatsApp, dentro de la web */}
+                <Link to={`/chat-turnos/${id}`} className="mt-3 inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full bg-[#00a884] text-white text-sm font-semibold hover:bg-[#008069] transition-colors">
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" /> Sacar turno por WhatsApp Web
+                </Link>
               </div>
             </section>
           )}

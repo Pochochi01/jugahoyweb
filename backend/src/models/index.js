@@ -305,11 +305,13 @@ Complex.hasOne(gym.modelos.GymConfig, { foreignKey: 'complex_id', as: 'gymConfig
 const playerPortal = require('./playerPortal');
 const bracketsModelos = require('./brackets');
 const payModelos = require('./pay');
+const chatWebModelos = require('./chatWeb');
 
 module.exports = {
   ...playerPortal.modelos,
   ...bracketsModelos.modelos,
   ...payModelos.modelos,
+  ...chatWebModelos.modelos,
   ...gym.modelos,
   ...torneoLigas.modelos,
   sequelize,

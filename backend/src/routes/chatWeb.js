@@ -1,0 +1,51 @@
+'use strict';
+/**
+ * routes/chatWeb.js — "Sacar turnos por WhatsApp Web" (chat de turnos dentro de la aplicación).
+ * Todas las rutas requieren usuario autenticado y solo operan sobre SUS conversaciones.
+ *
+ *   POST /api/chat-web/sesiones                { complex_id, nueva? }  abre o retoma (arranca en "¿Qué día querés jugar?")
+ *   GET  /api/chat-web/sesiones                mis conversaciones
+ *   GET  /api/chat-web/sesiones/:id            historial + estado (retomar)
+ *   POST /api/chat-web/sesiones/:id/mensajes   { texto } | { opcion_id }
+ *   POST /api/chat-web/sesiones/:id/cerrar
+ *   GET  /api/chat-web/sesiones/:id/eventos    SSE (mensajes, "escribiendo…", leído); token por ?access_token=
+ *
+ * Seguridad: JWT en cabecera Authorization (no cookies → sin superficie CSRF; el SSE usa el token por
+ * query como Jugahoy Pay), propiedad de la sesión verificada en cada llamada, opción tocada validada
+ * contra lo ofrecido por el bot, límite de mensajes por usuario y textos saneados.
+ */
+const express = require('express');
+const { authenticate } = require('../middlewares/auth');
+const svc = require('../services/chat/webChatService');
+
+const router = express.Router();
+const tokenDeQuery = (req, _res, next) => { if (!req.headers.authorization && req.query.access_token) req.headers.authorization = `Bearer ${req.query.access_token}`; next(); };
+const h = (fn) => async (req, res) => {
+  try { res.json(await fn(req)); } catch (err) {
+    if (!err.status) console.error('[chat-web]', err);
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'Error interno del chat.' });
+  }
+};
+
+router.use(tokenDeQuery, authenticate);
+router.post('/sesiones', h(req => svc.iniciar(req.user, req.body?.complex_id, { nueva: req.body?.nueva === true })));
+router.get('/sesiones', h(req => svc.sesiones(req.user)));
+router.get('/sesiones/:id', h(req => svc.historial(req.user, req.params.id)));
+router.post('/sesiones/:id/mensajes', h(req => svc.enviar(req.user, req.params.id, req.body || {})));
+router.post('/sesiones/:id/cerrar', h(req => svc.cerrar(req.user, req.params.id)));
+
+router.get('/sesiones/:id/eventos', async (req, res) => {
+  let desuscribir = null;
+  try {
+    desuscribir = await svc.suscribir(req.user, req.params.id, (data) => res.write(`data: ${JSON.stringify(data)}\n\n`));
+  } catch (err) {
+    return res.status(err.status || 500).json({ message: err.message });
+  }
+  res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders?.();
+  res.write(': ok\n\n');
+  const latido = setInterval(() => res.write(': ping\n\n'), 25000);
+  req.on('close', () => { clearInterval(latido); desuscribir?.(); });
+});
+
+module.exports = router;

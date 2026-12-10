@@ -52,7 +52,7 @@ async function sendMessage(payload, creds) {
     console.warn(`[WhatsApp] ✗ NO enviado a ${payload?.to ? '****' + String(payload.to).slice(-4) : '?'} · módulo "${creds.modulo}" · ${creds.motivo}`);
     return { ok: false, bloqueado: true, motivo: creds.motivo };
   }
-  if (creds?.provider === 'baileys') return require('./chat/chatService').adaptadorPara(creds).send(payload, creds);
+  if (creds?.provider === 'baileys' || creds?.provider === 'web') return require('./chat/chatService').adaptadorPara(creds).send(payload, creds);
   return enviarPorMeta(payload, creds);
 }
 
