@@ -5,9 +5,14 @@
  *
  * Este servicio solo hace de canal:
  *   - sesión por usuario + complejo (retomable), historial y estado de lectura;
- *   - teléfono: el del perfil del usuario autenticado, normalizado al formato del `from` de WhatsApp
- *     (549 + área + número). Si no tiene, se pide al inicio y se guarda en el perfil (como el
- *     vínculo de cuenta del chatbot). Nunca lo manda el navegador en cada mensaje;
+ *   - identidad (`ident`), dos formas de entrar:
+ *       · desde la opción 5 del chatbot de WhatsApp: token firmado con el número de WhatsApp de esa
+ *         conversación (`from`) y el complejo → sin login y sin pedir teléfono; ESE número es el
+ *         identificador del cliente, igual que en el chatbot (la cuenta se vincula por los últimos
+ *         10 dígitos, mismo criterio que cuentaPorTelefono);
+ *       · desde la web con sesión iniciada: el teléfono del perfil, normalizado al formato del `from`
+ *         (549 + área + número). Si no tiene, se pide al inicio y se guarda en el perfil;
+ *     el navegador nunca manda el teléfono en los mensajes;
  *   - convierte cada acción del usuario al mensaje que el motor espera (texto o respuesta de
  *     lista / botón) y valida que la opción tocada haya sido ofrecida en ESTA sesión;
  *   - persiste el estado "esperando nombre del titular" del motor para retomar tras un reinicio.
@@ -19,7 +24,24 @@ const m = require('../../models');
 const adapter = require('./webChatAdapter');
 const { isValidWaContacto } = require('../../utils/waPhone');
 
+const jwt = require('jsonwebtoken');
+
 const httpError = (status, message, extra) => Object.assign(new Error(message), { status }, extra);
+
+// ── Acceso directo desde WhatsApp (opción 5) ──────────────────
+const TOKEN_TTL = '12h';
+/** Token del botón "Abrir chat": número de WhatsApp de la conversación + complejo, firmado y con vencimiento. */
+function tokenAcceso(clubId, telefono) {
+  return jwt.sign({ typ: 'chatweb', club: Number(clubId), tel: String(telefono).replace(/\D/g, '') }, process.env.JWT_SECRET, { expiresIn: TOKEN_TTL });
+}
+/** @returns {{ telefono: string, complexId: number } | null} */
+function leerToken(token) {
+  try {
+    const p = jwt.verify(String(token || ''), process.env.JWT_SECRET);
+    if (p?.typ !== 'chatweb' || !p.club || !/^\d{10,15}$/.test(String(p.tel || ''))) return null;
+    return { telefono: String(p.tel), complexId: Number(p.club) };
+  } catch { return null; }
+}
 const motor = () => require('../../controllers/chatbotController');
 
 // ── Teléfono ──────────────────────────────────────────────────
@@ -44,13 +66,13 @@ function telefonoWhatsapp(tel) {
 }
 
 // ── Límite de mensajes por usuario (sin dependencias) ─────────
-const ventanas = new Map();   // user_id → [timestamps]
-function limitar(userId, max = 40, ventanaMs = 60000) {
+const ventanas = new Map();   // clave (usuario o número de WhatsApp) → [timestamps]
+function limitar(clave, max = 40, ventanaMs = 60000) {
   const ahora = Date.now();
-  const lista = (ventanas.get(userId) || []).filter(t => ahora - t < ventanaMs);
+  const lista = (ventanas.get(clave) || []).filter(t => ahora - t < ventanaMs);
   if (lista.length >= max) throw httpError(429, 'Estás enviando mensajes muy rápido. Esperá unos segundos.');
   lista.push(ahora);
-  ventanas.set(userId, lista);
+  ventanas.set(clave, lista);
 }
 
 // ── Cola por sesión: un mensaje a la vez (doble toque, varias pestañas) ──
@@ -83,9 +105,23 @@ async function complejo(complexId) {
   return c;
 }
 
-/** Sesión del usuario (404 si no existe o es de otro usuario: no se revela cuál). */
-async function propia(user, sesionId) {
-  const s = await m.ChatWebSesion.findOne({ where: { id: Number(sesionId), user_id: user.id } });
+/**
+ * Conversaciones de la identidad:
+ *  - número de WhatsApp (token): las de ese número en ese complejo;
+ *  - usuario: las suyas y las de su teléfono (p. ej. abiertas antes desde WhatsApp, sin cuenta).
+ */
+async function filtro(ident) {
+  if (ident?.telefono) return { telefono: ident.telefono, complex_id: ident.complexId };
+  if (!ident?.user?.id) throw httpError(401, 'Iniciá sesión para usar el chat.');
+  const perfil = await m.User.findByPk(ident.user.id, { attributes: ['telefono'] });
+  const tel = telefonoWhatsapp(perfil?.telefono);
+  return { [Op.or]: [{ user_id: ident.user.id }, ...(tel ? [{ telefono: tel }] : [])] };
+}
+const claveLimite = (ident) => (ident?.telefono ? `t${ident.telefono}` : `u${ident?.user?.id}`);
+
+/** Sesión propia (404 si no existe o es de otro: no se revela cuál). */
+async function propia(ident, sesionId) {
+  const s = await m.ChatWebSesion.findOne({ where: { id: Number(sesionId), ...(await filtro(ident)) } });
   if (!s) throw httpError(404, 'Conversación no encontrada.');
   return s;
 }
@@ -103,21 +139,29 @@ async function vista(sesion, { limite = 300 } = {}) {
 }
 
 /**
- * Abre (o retoma) la conversación del usuario con el chatbot del complejo y arranca el flujo
- * de turnos en "¿Qué día querés jugar?" (igual que la opción "Turnos por WhatsApp").
+ * Abre (o retoma) la conversación con el chatbot del complejo y arranca el flujo de turnos en
+ * "¿Qué día querés jugar?" (igual que "3. Turnos por WhatsApp"). Si hay una abierta, la retoma
+ * con su historial y su paso.
+ * @param {{ user?: {id}, telefono?: string, complexId?: number }} ident
  * @param {{ nueva?: boolean }} opts  nueva = cerrar la conversación abierta y empezar otra
  */
-async function iniciar(user, complexId, { nueva = false } = {}) {
+async function iniciar(ident, complexId, { nueva = false } = {}) {
+  if (ident?.telefono && Number(complexId) !== ident.complexId) throw httpError(403, 'Este acceso es para el chat de otro complejo.');
   const c = await complejo(complexId);
-  const abierta = await m.ChatWebSesion.findOne({
-    where: { user_id: user.id, complex_id: c.id, estado: { [Op.ne]: 'cerrada' } }, order: [['id', 'DESC']],
-  });
-  if (abierta && !nueva) return vista(abierta);
-  if (abierta) await m.ChatWebSesion.update({ estado: 'cerrada', pendiente: null }, { where: { user_id: user.id, complex_id: c.id, estado: { [Op.ne]: 'cerrada' } } });
+  const propias = { complex_id: c.id, estado: { [Op.ne]: 'cerrada' }, ...(await filtro(ident)) };
+  const abierta = await m.ChatWebSesion.findOne({ where: propias, order: [['id', 'DESC']] });
+  if (abierta && !nueva) {
+    if (ident.user && !abierta.user_id) await abierta.update({ user_id: ident.user.id });
+    return vista(abierta);
+  }
+  if (abierta) await m.ChatWebSesion.update({ estado: 'cerrada', pendiente: null }, { where: propias });
 
-  const perfil = await m.User.findByPk(user.id, { attributes: ['id', 'telefono'] });
-  const telefono = telefonoWhatsapp(perfil?.telefono);
-  const sesion = await m.ChatWebSesion.create({ user_id: user.id, complex_id: c.id, telefono, estado: telefono ? 'activa' : 'esperando_telefono', paso: telefono ? 'dia' : 'telefono' });
+  // Teléfono = identificador del cliente: el de la conversación de WhatsApp, o el del perfil
+  let telefono = ident.telefono || null;
+  if (!telefono) telefono = telefonoWhatsapp((await m.User.findByPk(ident.user.id, { attributes: ['telefono'] }))?.telefono);
+  // Cuenta vinculada con el MISMO criterio del chatbot (últimos 10 dígitos del número)
+  const userId = ident.user?.id || (telefono ? (await motor()._cuentaPorTelefono(telefono))?.id : null) || null;
+  const sesion = await m.ChatWebSesion.create({ user_id: userId, complex_id: c.id, telefono, estado: telefono ? 'activa' : 'esperando_telefono', paso: telefono ? 'dia' : 'telefono' });
   await enCola(sesion.id, async () => {
     if (telefono) {
       motor()._pendiente.set(telefono, null);
@@ -133,9 +177,9 @@ async function iniciar(user, complexId, { nueva = false } = {}) {
  * Mensaje del usuario: { texto } o { opcion_id } (opción tocada en una lista o botón).
  * El teléfono, el usuario y el complejo salen de la sesión del servidor, nunca del body.
  */
-async function enviar(user, sesionId, body = {}) {
-  limitar(user.id);
-  const sesion = await propia(user, sesionId);
+async function enviar(ident, sesionId, body = {}) {
+  limitar(claveLimite(ident));
+  const sesion = await propia(ident, sesionId);
   if (sesion.estado === 'cerrada') throw httpError(409, 'Esta conversación está cerrada. Iniciá una nueva.');
   const opcionId = body.opcion_id != null ? String(body.opcion_id).slice(0, 200) : null;
   // Texto: sin caracteres de control, espacios normalizados, hasta 500 caracteres
@@ -162,13 +206,13 @@ async function enviar(user, sesionId, body = {}) {
     emitir(sesion.id, { evento: 'mensaje', mensaje: adapter.serializar(entrada) });
     emitir(sesion.id, { evento: 'escribiendo', valor: true });
     try {
-      // Paso previo: el teléfono del perfil (si no había)
+      // Paso previo (solo usuario de la web sin teléfono en el perfil)
       if (sesion.estado === 'esperando_telefono') {
         const tel = opcion ? null : telefonoWhatsapp(texto);
         if (!tel) { await botTexto(sesion, `⚠️ Ese número no es válido.\n\n${PEDIR_TELEFONO}`); return; }
         await sesion.update({ telefono: tel, estado: 'activa', paso: 'dia' });
         // Se guarda en el perfil solo si no tenía (igual que el vínculo de cuenta del chatbot)
-        await m.User.update({ telefono: tel }, { where: { id: user.id, [Op.or]: [{ telefono: null }, { telefono: '' }] } });
+        if (sesion.user_id) await m.User.update({ telefono: tel }, { where: { id: sesion.user_id, [Op.or]: [{ telefono: null }, { telefono: '' }] } });
         await botTexto(sesion, '✅ ¡Listo! Guardamos tu número.');
         await motor()._sendDaysMenu(ctxDe(sesion), tel);
         return;
@@ -196,29 +240,29 @@ async function enviar(user, sesionId, body = {}) {
   }).then(async () => vista(await m.ChatWebSesion.findByPk(sesion.id)));
 }
 
-async function cerrar(user, sesionId) {
-  const s = await propia(user, sesionId);
+async function cerrar(ident, sesionId) {
+  const s = await propia(ident, sesionId);
   if (s.telefono && s.estado !== 'cerrada') motor()._pendiente.set(s.telefono, null);
   await s.update({ estado: 'cerrada', pendiente: null });
   emitir(s.id, { evento: 'cerrada' });
   return { ok: true };
 }
 
-async function historial(user, sesionId) { return vista(await propia(user, sesionId)); }
+async function historial(ident, sesionId) { return vista(await propia(ident, sesionId)); }
 
-/** Conversaciones del usuario (más recientes primero). */
-async function sesiones(user) {
-  const lista = await m.ChatWebSesion.findAll({ where: { user_id: user.id }, order: [['ultima_interaccion', 'DESC']], limit: 50 });
+/** Conversaciones de la identidad (más recientes primero). */
+async function sesiones(ident) {
+  const lista = await m.ChatWebSesion.findAll({ where: await filtro(ident), order: [['ultima_interaccion', 'DESC']], limit: 50 });
   const comps = await m.Complex.findAll({ where: { id: [...new Set(lista.map(s => s.complex_id))] }, attributes: ['id', 'nombre', 'logo_url'] });
   return lista.map(s => ({ id: s.id, estado: s.estado, paso: s.paso, ultima_interaccion: s.ultima_interaccion, complejo: comps.find(c => c.id === s.complex_id) || null }));
 }
 
 /** Suscripción a los eventos de una sesión propia (SSE). */
-async function suscribir(user, sesionId, fn) {
-  const s = await propia(user, sesionId);
+async function suscribir(ident, sesionId, fn) {
+  const s = await propia(ident, sesionId);
   const canal = `sesion:${s.id}`;
   adapter.bus.on(canal, fn);
   return () => adapter.bus.off(canal, fn);
 }
 
-module.exports = { telefonoWhatsapp, iniciar, enviar, cerrar, historial, sesiones, suscribir };
+module.exports = { telefonoWhatsapp, tokenAcceso, leerToken, iniciar, enviar, cerrar, historial, sesiones, suscribir };

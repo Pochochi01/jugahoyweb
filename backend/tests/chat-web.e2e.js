@@ -190,6 +190,7 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     wa.sendMessage = async (p) => { enviados.push(p); return { ok: true }; };
     waModulos.permisosDe = async () => ({ reservas: true });
     const telWa = `549381${sfx}9`;
+    let tokenWa = '';
     const ctxWa = { clubId: club.id, creds: { provider: 'meta' }, origen: 'test' };
     try {
       await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: 'hola' } });
@@ -198,14 +199,63 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
         `WhatsApp: menú 1–5 (${filas.map(f => f.title).join(' | ')})`);
       enviados.length = 0;
       await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: '5' } });
-      ok(enviados.length === 1 && new RegExp(`chat-turnos/${club.id}`).test(enviados[0].text?.body || ''), 'WhatsApp: "5" → link al chat de turnos del complejo');
+      const boton = enviados[0]?.interactive;
+      const urlBoton = boton?.action?.parameters?.url || '';
+      ok(enviados.length === 1 && boton?.type === 'cta_url' && boton.action.parameters.display_text === 'Abrir chat' && new RegExp(`chat-turnos/${club.id}\\?t=`).test(urlBoton)
+        && !/https?:\/\//.test(JSON.stringify({ h: boton.header, b: boton.body })), 'WhatsApp: "5" → botón nativo "Abrir chat" (sin URL ni "ingresá al link" en el texto)');
+      tokenWa = decodeURIComponent(urlBoton.split('?t=')[1] || '');
       enviados.length = 0;
       await motor.procesarMensaje(ctxWa, { from: telWa, type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'menu_waweb' } } });
-      ok(enviados.length === 1 && /chat-turnos\//.test(enviados[0].text?.body || ''), 'WhatsApp: tocar la opción 5 → mismo link');
+      ok(enviados.length === 1 && enviados[0].interactive?.type === 'cta_url', 'WhatsApp: tocar la opción 5 → el mismo botón');
       enviados.length = 0;
       await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: '3' } });
       ok(enviados.some(p => p.interactive?.action?.sections?.[0]?.rows?.[0]?.id?.startsWith('day_')), 'WhatsApp: "3" sigue arrancando el flujo de turnos (sin cambios)');
     } finally { wa.sendMessage = origSend; waModulos.permisosDe = origPermisos; }
+
+    // ── Acceso directo desde la opción 5: identificado por el número de WhatsApp, sin login ──
+    const conToken = async (tok, method, path, body) => {
+      const rr = await fetch(`${base}${path}`, { method, headers: { 'X-Chat-Token': tok, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return { status: rr.status, data: await rr.json().catch(() => null) };
+    };
+    // Caso 1 y 3: abre directo, sin conversación previa, con el número de WhatsApp de la conversación
+    let vw = (await conToken(tokenWa, 'POST', '/sesiones', { complex_id: club.id })).data;
+    ok(vw?.sesion?.telefono === telWa && vw.sesion.estado === 'activa' && opciones(vw).every(o => o.id.startsWith('day_')),
+      `caso 1/3: abre directo en "¿Qué día querés jugar?" con el número de WhatsApp (${vw?.sesion?.telefono}), sin login`);
+    ok(!/número de WhatsApp|Escribilo con código de área/.test(textos(vw)) && !vw.mensajes.some(x => /https?:\/\//.test(JSON.stringify(x.contenido))), 'no pide el teléfono (lo trae la conversación de WhatsApp) ni muestra links');
+    ok((await m.ChatWebSesion.findByPk(vw.sesion.id)).user_id === null, 'número sin cuenta: la conversación funciona igual (sin usuario vinculado)');
+    // Caso 6: reserva completa con ese número
+    const elegirT = async (vv, pref, idx = 0) => {
+      const o = opciones(vv).filter(x => x.id.startsWith(pref))[idx];
+      const rr = await conToken(tokenWa, 'POST', `/sesiones/${vv.sesion.id}/mensajes`, { opcion_id: o.id });
+      if (rr.status !== 200) throw new Error(`${pref}: ${rr.status} ${rr.data?.message}`);
+      return rr.data;
+    };
+    vw = await elegirT(vw, 'day_', 1);
+    vw = await elegirT(vw, 'grp_', opciones(vw).filter(o => o.id.startsWith('grp_')).findIndex(o => o.id.includes('_noche_')));
+    vw = await elegirT(vw, 'dur_');
+    vw = await elegirT(vw, 'hr_', 2);
+    vw = await elegirT(vw, 'slot_');
+    // Caso 2 y 7: volver a abrir (cerró la pestaña) → misma conversación, historial y paso
+    const vw2 = (await conToken(tokenWa, 'POST', '/sesiones', { complex_id: club.id })).data;
+    ok(vw2.sesion.id === vw.sesion.id && vw2.sesion.paso === 'nombre' && vw2.mensajes.length === vw.mensajes.length, `caso 2/7: con conversación existente la retoma (${vw2.mensajes.length} mensajes, paso "${vw2.sesion.paso}")`);
+    vw = (await conToken(tokenWa, 'POST', `/sesiones/${vw.sesion.id}/mensajes`, { texto: 'Desde WhatsApp' })).data;
+    vw = await elegirT(vw, 'confirm_');
+    const bkWa = await m.Booking.findOne({ where: { field_id: f1.id, nombre_cliente: 'Desde WhatsApp' } });
+    ok(bkWa?.telefono_cliente === telWa && bkWa.notas === 'Reserva por WhatsApp' && bkWa.user_id === null, `caso 6: reserva con el número de la conversación (${bkWa?.telefono_cliente}), igual que por WhatsApp`);
+    // Caso 4: número con cuenta → se vincula con el mismo criterio del chatbot (últimos 10 dígitos)
+    const tokAna = require('../src/services/chat/webChatService').tokenAcceso(club2.id, telAna);
+    const va4 = (await conToken(tokAna, 'POST', '/sesiones', { complex_id: club2.id, nueva: true })).data;
+    ok((await m.ChatWebSesion.findByPk(va4.sesion.id)).user_id === ana.id && va4.sesion.telefono === telAna, 'caso 4: número con cuenta → conversación vinculada a esa cuenta');
+    ok((await call(ana, 'POST', '/sesiones', { complex_id: club2.id })).data.sesion.id === va4.sesion.id, 'la misma persona logueada en la web encuentra esa conversación');
+    // Seguridad del acceso por número
+    ok((await conToken(tokenWa, 'POST', '/sesiones', { complex_id: club2.id })).status === 403, 'token de un complejo no abre el chat de otro → 403');
+    ok((await conToken(tokenWa, 'GET', `/sesiones/${va4.sesion.id}`)).status === 404, 'token de un número no ve conversaciones de otro → 404');
+    ok((await conToken(tokenWa.slice(0, -3) + 'abc', 'GET', '/sesiones')).status === 401, 'token alterado → 401');
+    const vencido = require('jsonwebtoken').sign({ typ: 'chatweb', club: club.id, tel: telWa }, process.env.JWT_SECRET, { expiresIn: -10 });
+    ok((await conToken(vencido, 'GET', '/sesiones')).status === 401, 'token vencido → 401');
+    ok((await call(null, 'GET', '/sesiones', null)).status === 401 && (await fetch(`${base}/sesiones`, { headers: { Authorization: `Bearer ${tokenWa}` } })).status === 401, 'el token del chat no sirve como login de la web');
+    const sseT = await fetch(`${base}/sesiones/${vw.sesion.id}/eventos?chat_token=${encodeURIComponent(tokenWa)}`);
+    ok(sseT.status === 200, 'SSE con el token del chat'); sseT.body?.cancel?.();
   } catch (e) {
     console.error(e); fallas++;
   } finally {

@@ -100,3 +100,37 @@ Ahora `_handleConfirm` bloquea la fila de la cancha al empezar. Las confirmacion
 4. En el frontend, quitar la ruta `/chat-turnos/:complexId`, `ChatTurnosPage`, `chatWebService` y el botón de `ComplexSlotsPage`.
 
 Conviene conservar el bloqueo de la cancha en `_handleConfirm`, porque corrige la doble reserva también en WhatsApp.
+
+## Acceso directo desde la opción 5 (migración 075)
+
+Antes, la opción 5 de WhatsApp respondía con un texto y una URL, y el chat pedía login y, a veces, el teléfono. Ahora:
+
+1. **En WhatsApp, "5" o tocar la opción** responde con un **botón nativo "Abrir chat"** (`cta_url`), sin URL en el texto (`_sendChatWeb`).
+   - El botón lleva `?t=<token>`: un JWT firmado (`typ: 'chatweb'`, complejo, número `from` de la conversación) que vence a las 12 h (`webChatService.tokenAcceso`).
+   - WhatsApp no permite abrir una pantalla sin un toque de la persona; un toque es el mínimo posible.
+2. **La pantalla `/chat-turnos/:complexId?t=…`:**
+   - guarda el token (para retomar al volver a abrir) y lo quita de la barra de direcciones;
+   - usa la cabecera `X-Chat-Token`, o `?chat_token=` en el SSE.
+3. **Identidad = el número de WhatsApp de esa conversación,** igual que en el chatbot:
+   - sin login y sin pedir el teléfono;
+   - la cuenta se vincula con el mismo criterio del chatbot (`cuentaPorTelefono`, últimos 10 dígitos). Si no hay cuenta, la sesión queda con `user_id = NULL` (por eso la 075 hace opcional `user_id`).
+4. **Retoma la conversación abierta** de ese número en ese complejo, con historial y paso.
+   - Si la misma persona entra después logueada en la web, la encuentra por su teléfono.
+
+**Seguridad del token:**
+
+- solo sirve para su complejo (otro complejo → 403) y su número (conversación de otro → 404);
+- si está alterado o vencido → 401, y el chat avisa que hay que volver a elegir la opción 5;
+- no sirve como login de la web.
+
+**Límite con Baileys (WhatsApp Web personal del club):** ese canal no muestra botones, así que el adaptador lo convierte en texto "Abrir chat: <link>". Con Meta Cloud API se ve el botón.
+
+**Pruebas:** `npm run test:chat-web` pasa a 48 verificaciones. Se agregan:
+
+- opción 5 directo al chat;
+- con y sin conversación previa;
+- número con y sin cuenta;
+- reserva completa con el número de WhatsApp;
+- recuperación;
+- seguridad del token: otro complejo, otro número, alterado, vencido y no usable como login;
+- SSE con token.

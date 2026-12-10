@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo, Fragment } from 'react';
-import { useParams, useNavigate, useLocation, Navigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, useSearchParams, Navigate } from 'react-router-dom';
 import { ArrowLeft, Send, Check, CheckCheck, Clock, MoreVertical, RotateCcw, ExternalLink, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { chatWebService } from '../../services/chatWebService';
+import { chatWebService, tokenChat } from '../../services/chatWebService';
 import { uploadUrl } from '../../services/torneosService';
 import { storeReturnTo } from '../../utils/authRedirect';
 
@@ -11,6 +11,11 @@ import { storeReturnTo } from '../../utils/authRedirect';
  * Conversación con el MISMO chatbot de WhatsApp del complejo (mismo flujo, reglas y reservas),
  * dibujada como un chat de WhatsApp: listas y botones como opciones táctiles, horarios como chips,
  * "escribiendo…", hora y estado de cada mensaje. La conversación se retoma al volver.
+ *
+ * Entrada directa desde la opción 5 del chatbot de WhatsApp: el botón "Abrir chat" trae ?t=<token>
+ * (número de WhatsApp de la conversación + complejo). Se guarda, se quita de la barra de direcciones
+ * y el chat abre identificado con ese número: sin login, sin pedir el teléfono, retomando la
+ * conversación si existe. Sin token, se usa el usuario logueado.
  */
 
 // ── Formato de WhatsApp (*negrita*, _cursiva_, links) como nodos de React: nunca HTML ──
@@ -117,6 +122,14 @@ export default function ChatTurnosPage() {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [params] = useSearchParams();
+  // Token del botón de WhatsApp: se guarda (para retomar al volver) y se saca de la URL
+  const [token, setToken] = useState(() => {
+    const t = params.get('t');
+    if (t) tokenChat.set(complexId, t);
+    return t || tokenChat.get(complexId);
+  });
+  useEffect(() => { if (params.get('t')) navigate(location.pathname, { replace: true }); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const [vista, setVista] = useState(null);           // { sesion, complejo, mensajes }
   const [escribiendo, setEscribiendo] = useState(false);
   const [texto, setTexto] = useState('');
@@ -133,11 +146,19 @@ export default function ChatTurnosPage() {
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: suave ? 'smooth' : 'auto' });
   }, []);
 
+  /** Acceso de WhatsApp vencido o inválido: se descarta y, si hay sesión iniciada, se sigue con el usuario. */
+  const accesoVencido = (e) => {
+    if (e?.codigo !== 'CHAT_TOKEN') return false;
+    tokenChat.borrar(complexId);
+    setToken(null);
+    if (!user) setError(e.message);
+    return true;
+  };
   const iniciar = useCallback(async (nueva = false) => {
     setError('');
-    try { setVista(await chatWebService.iniciar(complexId, { nueva })); pegadoAbajo.current = true; } catch (e) { setError(e?.message || 'No se pudo abrir el chat.'); }
-  }, [complexId]);
-  useEffect(() => { if (user) iniciar(); }, [user, iniciar]);
+    try { setVista(await chatWebService.iniciar(complexId, { nueva, token })); pegadoAbajo.current = true; } catch (e) { if (!accesoVencido(e)) setError(e?.message || 'No se pudo abrir el chat.'); }
+  }, [complexId, token]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (token || user) iniciar(); }, [user, token, iniciar]);
 
   // Eventos en vivo: mensajes del bot, "escribiendo…" y tildes de leído
   const sesionId = vista?.sesion?.id;
@@ -161,8 +182,8 @@ export default function ChatTurnosPage() {
       } else if (ev.evento === 'cerrada') {
         setVista(v => v && { ...v, sesion: { ...v.sesion, estado: 'cerrada' } });
       }
-    });
-  }, [sesionId]);
+    }, { token });
+  }, [sesionId, token]);
 
   // Auto-scroll si el usuario estaba al final (no lo arrastra si está leyendo arriba)
   const cantidad = vista?.mensajes?.length || 0;
@@ -182,11 +203,11 @@ export default function ChatTurnosPage() {
     const tmp = { id: `tmp${++tmpN.current}`, direccion: 'entrada', tipo: 'texto', estado: 'enviando', fecha: new Date().toISOString(), contenido: { texto: mostrado } };
     setVista(v => ({ ...v, mensajes: [...v.mensajes, tmp] }));
     try {
-      const r = await chatWebService.enviar(vista.sesion.id, body);
+      const r = await chatWebService.enviar(vista.sesion.id, body, { token });
       setVista(r);   // estado autoritativo del servidor (historial completo y paso actual)
     } catch (e) {
       setVista(v => ({ ...v, mensajes: v.mensajes.filter(x => x.id !== tmp.id) }));
-      setError(e?.message || 'No se pudo enviar el mensaje.');
+      if (!accesoVencido(e)) setError(e?.message || 'No se pudo enviar el mensaje.');
       if (body.texto) setTexto(body.texto);
     } finally { setEnviando(false); setEscribiendo(false); }
   };
@@ -203,7 +224,8 @@ export default function ChatTurnosPage() {
   const ultimaInteractiva = useMemo(() => [...(vista?.mensajes || [])].reverse().find(x => x.direccion === 'salida' && ['lista', 'botones'].includes(x.tipo))?.id, [vista]);
 
   if (loading) return null;
-  if (!user) { storeReturnTo(location.pathname); return <Navigate to="/login" replace />; }
+  // Sin acceso de WhatsApp ni sesión iniciada → login y vuelta al chat
+  if (!token && !user && !error) { storeReturnTo(location.pathname); return <Navigate to="/login" replace />; }
 
   const complejo = vista?.complejo;
   const cerrada = vista?.sesion?.estado === 'cerrada';
@@ -214,7 +236,7 @@ export default function ChatTurnosPage() {
     <div className="h-[100dvh] flex flex-col bg-[#efeae2] dark:bg-[#0b141a] overflow-hidden">
       {/* Cabecera */}
       <header className="shrink-0 flex items-center gap-2 px-2 pt-[max(env(safe-area-inset-top),0.5rem)] pb-2 bg-[#008069] dark:bg-[#202c33] text-white shadow">
-        <button type="button" onClick={() => (window.history.length > 1 ? navigate(-1) : navigate(`/canchas/${complexId}`))} className="p-2 rounded-full hover:bg-white/10" aria-label="Volver">
+        <button type="button" onClick={() => (window.history.length > 1 ? navigate(-1) : navigate(user ? `/canchas/${complexId}` : '/'))} className="p-2 rounded-full hover:bg-white/10" aria-label="Volver">
           <ArrowLeft className="w-5 h-5" />
         </button>
         {complejo?.logo_url
@@ -245,7 +267,7 @@ export default function ChatTurnosPage() {
         {!vista && !error && <div className="text-center text-sm text-[#667781] mt-10">Abriendo el chat…</div>}
         <div className="flex justify-center px-6 pb-2">
           <div className="text-[12px] text-center leading-snug rounded-lg px-3 py-1.5 bg-[#ffeecd] dark:bg-[#182229] text-[#54656f] dark:text-[#ffd279]">
-            Reservás con el mismo chatbot de WhatsApp de {complejo?.nombre || 'la cancha'}. El turno queda a tu nombre y con tu teléfono.
+            Reservás con el mismo chatbot de WhatsApp de {complejo?.nombre || 'la cancha'}.{vista?.sesion?.telefono && ` El turno queda con tu número +${vista.sesion.telefono}.`}
           </div>
         </div>
         {(vista?.mensajes || []).map((m, i, arr) => {

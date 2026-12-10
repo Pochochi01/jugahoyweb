@@ -7,9 +7,9 @@ const sequelize = require('../config/database');
 
 const ChatWebSesion = sequelize.define('ChatWebSesion', {
   id: { type: T.INTEGER, primaryKey: true, autoIncrement: true },
-  user_id: { type: T.INTEGER, allowNull: false },
+  user_id: T.INTEGER,                     // cuenta vinculada (null si llegó por WhatsApp sin cuenta)
   complex_id: { type: T.INTEGER, allowNull: false },
-  telefono: T.STRING(30),                 // mismo formato que el `from` de WhatsApp (549…)
+  telefono: T.STRING(30),                 // identificador del cliente: el `from` de WhatsApp (549…)
   estado: { type: T.ENUM('esperando_telefono', 'activa', 'cerrada'), defaultValue: 'activa' },
   paso: T.STRING(40),                     // último paso mostrado (dias, deporte, franja, duracion, hora, cancha, nombre, confirmar…)
   pendiente: T.JSON,                      // estado en memoria del motor (titular en curso) para retomar

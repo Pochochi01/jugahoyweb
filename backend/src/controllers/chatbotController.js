@@ -1325,18 +1325,27 @@ async function _sendWebButton(ctx, to) {
 
 /** Botón "Comunicate con la cancha": chat con el número configurado (o aviso si no hay). */
 /**
- * Opción 5 · "Sacar turnos por WhatsApp Web": link al chat de turnos dentro de la aplicación
- * (mismo flujo y mismas reglas que este chatbot, ver services/chat/webChatService.js).
- * Si la persona ya está en el chat web, arranca directamente el flujo de turnos.
+ * Opción 5 · "Sacar turnos por WhatsApp Web".
+ *  - Dentro del chat web: arranca directamente el flujo de turnos ("¿Qué día querés jugar?").
+ *  - En WhatsApp: botón nativo "Abrir chat" (sin URL a la vista). Lleva un token firmado con ESTE
+ *    número de WhatsApp (`to`) y el complejo: el chat se abre ya identificado, sin login ni pedir el
+ *    teléfono, y retoma la conversación si existe (services/chat/webChatService). WhatsApp no permite
+ *    abrir una pantalla sin que la persona toque: un toque es el mínimo posible.
  */
 async function _sendChatWeb(ctx, to) {
   pendingName.delete(to);
   if (ctx.canal === 'web') { await _sendDaysMenu(ctx, to); return; }
-  const send = p => wa.sendMessage(p, ctx.creds);
-  await send(webLinkText(to, frontendUrl(`chat-turnos/${ctx.clubId}`), {
-    titulo: '💬 *Turnos por WhatsApp Web*',
-    intro: 'Sacá tu turno desde el chat de la web (iniciá sesión con tu cuenta):',
-  }));
+  const token = require('../services/chat/webChatService').tokenAcceso(ctx.clubId, to);
+  const complex = await Complex.findByPk(ctx.clubId, { attributes: ['nombre'] });
+  await wa.sendMessage({
+    recipient_type: 'individual', to, type: 'interactive',
+    interactive: {
+      type: 'cta_url',
+      header: { type: 'text', text: '💬 Turnos por WhatsApp Web' },
+      body: { text: `Sacá tu turno en el chat de ${complex?.nombre || 'la cancha'}, con este mismo número y sin registrarte.` },
+      action: { name: 'cta_url', parameters: { display_text: 'Abrir chat', url: frontendUrl(`chat-turnos/${ctx.clubId}?t=${encodeURIComponent(token)}`) } },
+    },
+  }, ctx.creds);
 }
 
 async function _sendContactButton(ctx, to) {
@@ -2047,6 +2056,7 @@ module.exports = {
   procesarMensaje,
   // Canal web (services/chat/webChatService): inicio del flujo y estado "esperando nombre" persistible
   _sendDaysMenu,
+  _cuentaPorTelefono: (tel) => cuentaPorTelefono(tel),   // mismo criterio de vínculo de cuenta (últimos 10 dígitos)
   _pendiente: {
     get: (k) => pendingName.get(k) || null,
     set: (k, v) => (v ? pendingName.set(k, { ...v, ts: Date.now() }) : pendingName.delete(k)),

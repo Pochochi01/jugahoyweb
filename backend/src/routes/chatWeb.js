@@ -1,7 +1,10 @@
 'use strict';
 /**
  * routes/chatWeb.js — "Sacar turnos por WhatsApp Web" (chat de turnos dentro de la aplicación).
- * Todas las rutas requieren usuario autenticado y solo operan sobre SUS conversaciones.
+ * Identidad (todas las rutas, solo sobre SUS conversaciones):
+ *   · cabecera X-Chat-Token (o ?chat_token= en el SSE): token del botón "Abrir chat" de la opción 5
+ *     del chatbot de WhatsApp → número de WhatsApp de esa conversación + complejo (sin login);
+ *   · o usuario autenticado (Authorization: Bearer, o ?access_token= en el SSE).
  *
  *   POST /api/chat-web/sesiones                { complex_id, nueva? }  abre o retoma (arranca en "¿Qué día querés jugar?")
  *   GET  /api/chat-web/sesiones                mis conversaciones
@@ -27,17 +30,29 @@ const h = (fn) => async (req, res) => {
   }
 };
 
-router.use(tokenDeQuery, authenticate);
-router.post('/sesiones', h(req => svc.iniciar(req.user, req.body?.complex_id, { nueva: req.body?.nueva === true })));
-router.get('/sesiones', h(req => svc.sesiones(req.user)));
-router.get('/sesiones/:id', h(req => svc.historial(req.user, req.params.id)));
-router.post('/sesiones/:id/mensajes', h(req => svc.enviar(req.user, req.params.id, req.body || {})));
-router.post('/sesiones/:id/cerrar', h(req => svc.cerrar(req.user, req.params.id)));
+/** req.ident: { telefono, complexId } (token de WhatsApp) o { user } (login). */
+function identificar(req, res, next) {
+  const chatToken = req.headers['x-chat-token'] || req.query.chat_token;
+  if (chatToken) {
+    const t = svc.leerToken(chatToken);
+    if (!t) return res.status(401).json({ message: 'El acceso al chat venció. Volvé a elegir la opción 5 en WhatsApp.', codigo: 'CHAT_TOKEN' });
+    req.ident = t;
+    return next();
+  }
+  return tokenDeQuery(req, res, () => authenticate(req, res, () => { req.ident = { user: req.user }; next(); }));
+}
+
+router.use(identificar);
+router.post('/sesiones', h(req => svc.iniciar(req.ident, req.body?.complex_id, { nueva: req.body?.nueva === true })));
+router.get('/sesiones', h(req => svc.sesiones(req.ident)));
+router.get('/sesiones/:id', h(req => svc.historial(req.ident, req.params.id)));
+router.post('/sesiones/:id/mensajes', h(req => svc.enviar(req.ident, req.params.id, req.body || {})));
+router.post('/sesiones/:id/cerrar', h(req => svc.cerrar(req.ident, req.params.id)));
 
 router.get('/sesiones/:id/eventos', async (req, res) => {
   let desuscribir = null;
   try {
-    desuscribir = await svc.suscribir(req.user, req.params.id, (data) => res.write(`data: ${JSON.stringify(data)}\n\n`));
+    desuscribir = await svc.suscribir(req.ident, req.params.id, (data) => res.write(`data: ${JSON.stringify(data)}\n\n`));
   } catch (err) {
     return res.status(err.status || 500).json({ message: err.message });
   }
