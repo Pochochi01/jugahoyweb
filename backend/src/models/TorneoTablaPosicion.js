@@ -19,6 +19,8 @@ const TorneoTablaPosicion = sequelize.define('TorneoTablaPosicion', {
   games_contra:     { type: DataTypes.INTEGER, defaultValue: 0 },
   diferencia_sets:  { type: DataTypes.INTEGER, defaultValue: 0 },
   diferencia_games: { type: DataTypes.INTEGER, defaultValue: 0 },
+  // Empate en todos los criterios automáticos sin sorteo (mismo número = mismo empate)
+  empate_grupo: { type: DataTypes.TINYINT, allowNull: true },
 }, { tableName: 'torneo_tabla_posiciones' });
 
 module.exports = TorneoTablaPosicion;

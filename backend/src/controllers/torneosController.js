@@ -15,7 +15,7 @@ const svc = require('../services/torneos/torneoService');
 const fx  = require('../services/torneos/fixtureService');
 const fmt = require('../services/torneos/formatoPartido');
 
-const send = (res, err) => res.status(err.status || 500).json({ message: err.message, ...(err.inconsistencias && { inconsistencias: err.inconsistencias }) });
+const send = (res, err) => res.status(err.status || 500).json({ message: err.message, ...(err.inconsistencias && { inconsistencias: err.inconsistencias }), ...(err.codigo && { codigo: err.codigo }) });
 
 const CAMPO_LABEL = {
   deporte: 'deporte', genero: 'género', fecha_inicio: 'fecha de inicio', fecha_fin: 'fecha de fin', duracion_partido: 'duración del partido',
@@ -54,8 +54,15 @@ function validarTorneo(body, actual = {}) {
   if (v.formato != null && !fmt.FORMATOS[v.formato]) throw err(`Modalidad inválida (${Object.values(fmt.FORMATOS).map(f => f.label).join(', ')}).`);
   // Todos contra todos: zonas de 4 (de 5 con el sobrante), armadas por el sistema
   if (v.formato === 'relampago_rr') d.parejas_por_zona = 4;
-  // Relámpago (ambas modalidades): la regla de cada fase se valida y normaliza (games, tie-break, súper TB, formato de final)
-  if (fmt.esRelampago(v)) { if (d.formato !== undefined || d.formato_partidos !== undefined) d.formato_partidos = fmt.normalizarFormato(v.formato_partidos); }
+  // Zona Única: una zona con todas las parejas; los 2 primeros juegan la final
+  if (v.formato === 'zona_unica') d.clasifican_por_zona = 2;
+  // Relámpago / Zona Única: la regla de cada fase se valida y normaliza (games, tie-break, súper TB, final y método de carga)
+  if (fmt.esRelampago(v)) {
+    if (d.formato !== undefined || d.formato_partidos !== undefined) {
+      const cfg = typeof v.formato_partidos === 'string' ? JSON.parse(v.formato_partidos) : (v.formato_partidos || {});
+      d.formato_partidos = fmt.normalizarFormato(fmt.esZonaUnica(v) ? { ...cfg, zona_unica: true } : { ...cfg, zona_unica: undefined });
+    }
+  }
   else if (d.formato !== undefined || d.formato_partidos !== undefined) d.formato_partidos = null;
   return d;
 }
@@ -366,6 +373,11 @@ async function ranking(req, res) {
 }
 
 /** POST /torneos/:torneoId/zonas/preview — vista previa de la siembra en serpiente (no guarda). */
+/** PUT /torneos/:torneoId/zonas/:zonaId/desempate { orden: [pareja_id…] } — Zona Única: sorteo manual del administrador. */
+async function desempateZona(req, res) {
+  try { res.json(await svc.definirDesempate(req.torneo, req.params.zonaId, req.body?.orden, { usuario: autor(req) })); } catch (err) { send(res, err); }
+}
+
 async function previewZonas(req, res) {
   try { res.json(await svc.previsualizarZonas(req.torneo, { categoria_id: req.body?.categoria_id, incluirPendientes: Boolean(req.body?.incluir_pendientes) })); }
   catch (err) { send(res, err); }
@@ -429,5 +441,5 @@ module.exports = {
   conCategorias, modificarPuntaje, historialPuntajes, previewZonas, historialZonas, historialPartido, inicioLlave, programarPrevista,
   list, get, create, update, remove, cambiarEstado, subirImagen,
   getCanchas, setCanchas, getSlots,
-  generarZonas, borrarLlave, generarLlave, fixture, ranking, reprogramar,
+  generarZonas, borrarLlave, generarLlave, fixture, ranking, reprogramar, desempateZona,
 };

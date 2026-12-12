@@ -7,6 +7,7 @@ import TorneoForm from './TorneoForm';
 import HorariosEditor from './HorariosEditor';
 import InscripcionForm from './InscripcionForm';
 import EstadoInscripciones from './EstadoInscripciones';
+import SorteoModal from './SorteoModal';
 import TelefonoEntidad from '../TelefonoEntidad';
 import CompartirMensaje from '../CompartirMensaje';
 import { TablaZona, PartidoRow, ZonaGrilla, Bracket, RankingJugadores, Cronograma, imprimirFixture } from './FixtureViews';
@@ -351,7 +352,8 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   const guardarResultado = async (p, d) => {
     const r = await svc.setResultado(torneo.id, p.id, d);
     setEditando(null);
-    if (r.llave && !r.llave.error) setMsg({ ok: `Zonas terminadas: se armó la llave de ${r.llave.tam} (${r.llave.byes} byes).` });
+    if (r.llave && !r.llave.error) setMsg({ ok: fmtP.esZonaUnica(torneo) ? 'Zona terminada: se armó la final entre el 1° y el 2°.' : `Zonas terminadas: se armó la llave de ${r.llave.tam} (${r.llave.byes} byes).` });
+    else if (r.llave?.error) setMsg({ error: `${r.llave.error}${/sorteo/.test(r.llave.error) ? ' (Posiciones → Definir sorteo)' : ''}` });
     onChange(); cargar();
   };
   const borrarResultado = async (p) => {
@@ -367,7 +369,9 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   const rrActual = fmtP.esTodosContraTodos(torneo);
   const partidosRR = (n) => (n === 5 ? 8 : (n * (n - 1)) / 2);
   const zonaEsRR = (z) => z.partidos.some(p => p.compensatorio) || z.partidos.length === partidosRR(z.tabla.length);
-  const zonasDeOtraModalidad = fx.zonas.length > 0 && (rrActual
+  const zonasDeOtraModalidad = fx.zonas.length > 0 && (fmtP.esZonaUnica(torneo)
+    ? fx.zonas.length !== 1 || fx.zonas[0].partidos.length !== (fx.zonas[0].tabla.length * (fx.zonas[0].tabla.length - 1)) / 2
+    : rrActual
     ? fx.zonas.some(z => !zonaEsRR(z))
     // APA: una zona con compensatorio o una de 4 jugada todos contra todos (6 partidos) viene de la otra modalidad
     : fx.zonas.some(z => z.partidos.some(p => p.compensatorio) || (z.tabla.length === 4 && z.partidos.length === 6)));
@@ -405,11 +409,13 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
             <span className="badge-blue">{TIPO_TORNEO[torneo.tipo]?.label}</span>
           </div>
           <p className="text-xs text-muted-foreground">
-            <strong>{fmtP.nombreFormato(torneo.formato)}</strong> · {fmtP.esTodosContraTodos(torneo)
+            <strong>{fmtP.nombreFormato(torneo.formato)}</strong> · {fmtP.esZonaUnica(torneo)
+              ? <>una sola zona con todas las parejas: todas contra todas, 1 punto por set ganado; el 1° y el 2° juegan la final</>
+              : fmtP.esTodosContraTodos(torneo)
               ? <>zonas de 4 parejas (de 5 cuando sobran) por <strong>siembra en serpiente</strong></>
               : <>zonas de {torneo.parejas_por_zona} por <strong>siembra en serpiente</strong></>}: cada pareja suma los puntos de sus dos jugadores en el ranking de la liga y la categoría.
             Las mejores son cabezas de serie (1→Zona A, 2→Zona B…) y el resto se reparte ida y vuelta (N→1, 1→N…). Empates: más torneos jugados, más partidos ganados, inscripción más antigua.
-            {' '}{fmtP.esTodosContraTodos(torneo)
+            {' '}{fmtP.esZonaUnica(torneo) ? 'Al cargar el último partido se arma la final automáticamente.' : fmtP.esTodosContraTodos(torneo)
               ? 'Todos contra todos: cada pareja juega 3 partidos que suman. En las zonas de 5 se sortea una pareja que juega un partido compensatorio que solo suma para su rival.'
               : 'En zonas de 4 se juega 1v3 y 2v4; después ganador P1 vs perdedor P2 y ganador P2 vs perdedor P1.'}
             {' '}Cada partido se programa respetando canchas y horarios preferidos.
@@ -495,6 +501,7 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
  */
 /** Partidos que se juegan en una zona según la modalidad (lo mismo que arma el backend). */
 function fixtureDeZona(torneo, n) {
+  if (fmtP.esZonaUnica(torneo)) return { partidos: (n * (n - 1)) / 2, texto: `Zona Única · todas contra todas · ${(n * (n - 1)) / 2} partidos (${n - 1} por pareja) · final 1° vs 2°` };
   if (fmtP.esTodosContraTodos(torneo)) {
     if (n === 5) return { partidos: 8, texto: 'Todos contra todos equilibrado · 8 partidos (1 compensatorio por sorteo) · 3 que suman por pareja' };
     return { partidos: (n * (n - 1)) / 2, texto: `Todos contra todos · ${(n * (n - 1)) / 2} partidos · ${n - 1} por pareja` };
@@ -699,6 +706,7 @@ function PosicionesSeccion({ svc, torneo, categoria, admin }) {
   const [vista, setVista] = useState('zonas');
   const [editando, setEditando] = useState(null);   // fila del jugador
   const [toast, setToast] = useState(null);
+  const [sorteo, setSorteo] = useState(null);   // zona con empate a definir (Zona Única)
   const avisar = (tipo, msg) => { setToast({ tipo, msg }); setTimeout(() => setToast(null), 3500); };
   const cargarRanking = useCallback(() => svc.ranking(torneo.id, categoria).then(setRanking).catch(() => setRanking([])), [svc, torneo.id, categoria]);
   useEffect(() => {
@@ -714,9 +722,18 @@ function PosicionesSeccion({ svc, torneo, categoria, admin }) {
         ))}
       </div>
       {vista === 'zonas'
-        ? (fx.zonas.length ? <div className="grid lg:grid-cols-2 gap-4">{fx.zonas.map(z => <TablaZona key={z.zona_id} zona={z} mostrarRanking={torneo.tipo === 'anual'} />)}</div>
+        ? (fx.zonas.length ? <div className={`grid gap-4 ${fx.zonas.length > 1 ? 'lg:grid-cols-2' : ''}`}>{fx.zonas.map(z => <TablaZona key={z.zona_id} zona={z} mostrarRanking={torneo.tipo === 'anual'} onDesempate={admin ? setSorteo : undefined} />)}</div>
           : <p className="text-sm text-muted-foreground">Todavía no hay zonas.</p>)
         : <RankingJugadores filas={ranking} onEditar={admin ? setEditando : undefined} />}
+      {sorteo && (
+        <SorteoModal zona={sorteo} onClose={() => setSorteo(null)}
+          onGuardar={async (orden) => {
+            const r = await svc.desempate(torneo.id, sorteo.zona_id, orden);
+            setSorteo(null);
+            setFx(await svc.fixture(torneo.id, categoria));
+            avisar(r.llave?.error ? 'error' : 'ok', r.llave?.error ? r.llave.error : r.llave ? 'Sorteo guardado: se armó la final con los 2 primeros.' : 'Sorteo guardado.');
+          }} />
+      )}
       {editando && (
         <PuntajeModal fila={editando} torneo={torneo} onClose={() => setEditando(null)}
           onGuardar={async (d) => {

@@ -10,6 +10,8 @@ const TorneoZona = sequelize.define('TorneoZona', {
   // { semilla, candidatos, pareja_sorteada_id, rival_id, cruces_excluidos, fecha, usuario }
   pareja_sorteada_id: { type: DataTypes.INTEGER, allowNull: true },
   sorteo:    { type: DataTypes.JSON, allowNull: true },
+  // Zona Única: sorteo manual del administrador para un empate { pareja_id: orden } (último criterio)
+  desempate: { type: DataTypes.JSON, allowNull: true },
 }, { tableName: 'torneo_zonas' });
 
 module.exports = TorneoZona;

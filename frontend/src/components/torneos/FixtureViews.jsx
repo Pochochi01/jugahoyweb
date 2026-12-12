@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Trophy, AlertTriangle, Pencil, ZoomIn, ZoomOut, Shuffle, Scale } from 'lucide-react';
+import { Trophy, AlertTriangle, Pencil, ZoomIn, ZoomOut, Shuffle, Scale, Dices } from 'lucide-react';
 import { RONDA_LABEL, fechaCorta, setsTxt } from '../../utils/torneos';
 import { UltimaModificacion } from './ReprogramarModal';
 import { esRelampago } from '../../utils/formatoPartido';
@@ -29,8 +29,92 @@ export function MarcaCompensatorio({ p, className = '' }) {
 /** Nombre + "(no suma)" para el lado que no puntúa. */
 const noSuma = (p, lado) => p?.compensatorio && p[`puntua_pareja${lado}`] === false;
 
+/**
+ * Zona Única - Todos contra Todos: tabla general por sets (1 punto por set ganado). En pantallas chicas
+ * se muestra en tarjetas (sin scroll horizontal); 1° y 2° destacados como clasificados a la final.
+ * Los empates que ningún criterio resolvió se marcan y el administrador puede definir el sorteo.
+ */
+function TablaSets({ zona, onDesempate }) {
+  const clasifican = zona.clasifican || 2;
+  const hayEmpate = zona.tabla.some(r => r.empate_grupo);
+  const hayEmpates = zona.tabla.some(r => r.pe > 0);
+  const dif = (v) => `${v > 0 ? '+' : ''}${v}`;
+  const marca = (r) => r.posicion <= clasifican;
+  const Empate = ({ r }) => (r.empate_grupo ? <span className="badge badge-yellow !text-[10px] !px-1.5 !py-0 ml-1.5" title="Empatada en todos los criterios: la define el sorteo del administrador">empate</span> : null);
+  return (
+    <div className="card !p-0 overflow-hidden">
+      <div className="px-4 py-2.5 font-semibold border-b border-border flex flex-wrap items-center justify-between gap-2">
+        <span>Tabla general</span>
+        <span className="flex items-center gap-2">
+          {zona.completa && <span className="badge-green">Completa</span>}
+          {hayEmpate && onDesempate && (
+            <button type="button" className="btn-outline text-xs !px-2 !py-1 !text-amber-400 !border-amber-500/40" onClick={() => onDesempate(zona)}>
+              <Dices className="w-3.5 h-3.5" /> Definir sorteo
+            </button>
+          )}
+        </span>
+      </div>
+      {/* Escritorio / tablet */}
+      <div className="hidden sm:block">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground">
+            <tr className="text-left">
+              <th className="px-3 py-2">Pos</th><th className="px-3 py-2">Pareja</th>
+              <th className="px-2 py-2 text-center" title="Partidos jugados">PJ</th><th className="px-2 py-2 text-center" title="Partidos ganados">PG</th>
+              {hayEmpates && <th className="px-2 py-2 text-center" title="Partidos empatados">PE</th>}
+              <th className="px-2 py-2 text-center" title="Partidos perdidos">PP</th>
+              <th className="px-2 py-2 text-center" title="Sets a favor">SF</th><th className="px-2 py-2 text-center" title="Sets en contra">SC</th>
+              <th className="px-2 py-2 text-center" title="Diferencia de sets">DS</th><th className="px-3 py-2 text-center" title="Puntos = sets ganados">Pts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {zona.tabla.map(r => (
+              <tr key={r.pareja_id} className={`border-t border-border ${marca(r) ? 'bg-primary/5' : ''}`}>
+                <td className="px-3 py-2 font-semibold">{r.posicion}°</td>
+                <td className="px-3 py-2 min-w-[170px]">
+                  {r.pareja}
+                  {marca(r) && <span className="ml-1.5 badge-green !text-[10px] !px-1.5 !py-0">Final</span>}
+                  <Empate r={r} />
+                </td>
+                <td className="px-2 py-2 text-center">{r.pj}</td><td className="px-2 py-2 text-center">{r.pg}</td>
+                {hayEmpates && <td className="px-2 py-2 text-center">{r.pe}</td>}
+                <td className="px-2 py-2 text-center">{r.pp}</td>
+                <td className="px-2 py-2 text-center">{r.sf}</td><td className="px-2 py-2 text-center">{r.sc}</td>
+                <td className="px-2 py-2 text-center">{dif(r.dif_sets)}</td>
+                <td className="px-3 py-2 text-center font-bold text-primary">{r.puntos}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {/* Celular: tarjetas */}
+      <ol className="sm:hidden divide-y divide-border">
+        {zona.tabla.map(r => (
+          <li key={r.pareja_id} className={`px-4 py-3 ${marca(r) ? 'bg-primary/5' : ''}`}>
+            <div className="flex items-start gap-3">
+              <span className={`shrink-0 w-8 h-8 rounded-full grid place-items-center text-sm font-bold ${marca(r) ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>{r.posicion}°</span>
+              <div className="min-w-0 flex-1">
+                <div className="font-medium leading-snug break-words">{r.pareja}{marca(r) && <span className="ml-1.5 badge-green !text-[10px] !px-1.5 !py-0">Final</span>}<Empate r={r} /></div>
+                <div className="mt-1 grid grid-cols-4 gap-1 text-[11px] text-muted-foreground tabular-nums">
+                  <span>PJ {r.pj}</span><span>PG {r.pg}</span><span>PP {r.pp}</span>{hayEmpates ? <span>PE {r.pe}</span> : <span />}
+                  <span>SF {r.sf}</span><span>SC {r.sc}</span><span>DS {dif(r.dif_sets)}</span>
+                </div>
+              </div>
+              <div className="shrink-0 text-right"><div className="text-xl font-bold text-primary leading-none">{r.puntos}</div><div className="text-[10px] text-muted-foreground">pts</div></div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="px-4 py-2 border-t border-border text-[11px] text-muted-foreground">
+        1 punto por set ganado. Desempates: puntos · diferencia de sets · sets ganados · resultado entre sí · sorteo. Los 2 primeros juegan la final.
+      </p>
+    </div>
+  );
+}
+
 /** Tabla de posiciones de una zona (persistida en el backend). */
-export function TablaZona({ zona, mostrarRanking = false }) {
+export function TablaZona({ zona, mostrarRanking = false, onDesempate }) {
+  if (zona.tabla_sets) return <TablaSets zona={zona} onDesempate={onDesempate} />;
   return (
     <div className="card !p-0 overflow-hidden">
       <div className="px-4 py-2.5 font-semibold border-b border-border flex items-center justify-between">
@@ -82,15 +166,27 @@ export function TablaZona({ zona, mostrarRanking = false }) {
 
 /** ¿El partido se definió por W.O.? (marca del resultado o estado del partido) */
 export const esWalkover = (p) => !p.es_bye && (Boolean(p.resultado?.is_walkover) || p.estado === 'walkover');
+/** Zona Única: resultado cargado solo en sets ("2-1 en sets") y empate de partido (2 sets 1-1). */
+const marcadorTxt = (p) => (Array.isArray(p.resultado?.marcador_sets) ? `${p.resultado.marcador_sets.join('-')} en sets` : null);
+const esEmpate = (p) => Boolean(p.resultado) && !p.resultado.ganador_id && !esWalkover(p);
 /** Texto plano del resultado ("6-4  3-6  6-3", "W.O. 6-0  6-0"): impresión y listados de texto. */
 export const resultadoTxt = (p) => {
-  const sets = setsTxt(p.resultado?.sets, p.resultado?.tie_breaks);
+  const sets = marcadorTxt(p) || setsTxt(p.resultado?.sets, p.resultado?.tie_breaks);
+  if (esEmpate(p)) return `${sets} (empate)`;
   return esWalkover(p) ? `W.O.${sets ? ` ${sets}` : ''}` : sets;
 };
 /** Resultado con insignia "W.O." cuando corresponde. */
 export function ResultadoTexto({ p, className = '' }) {
-  const sets = setsTxt(p.resultado?.sets, p.resultado?.tie_breaks);
-  if (!esWalkover(p)) return sets ? <span className={`font-mono ${className}`}>{sets}</span> : null;
+  const sets = marcadorTxt(p) || setsTxt(p.resultado?.sets, p.resultado?.tie_breaks);
+  if (!esWalkover(p)) {
+    if (!sets) return null;
+    return (
+      <span className={`inline-flex items-center gap-1.5 ${className}`}>
+        <span className="font-mono">{sets}</span>
+        {esEmpate(p) && <span className="badge badge-blue !text-[10px] font-semibold" title="Empate: 1 punto por set para cada pareja">Empate</span>}
+      </span>
+    );
+  }
   return (
     <span className={`inline-flex items-center gap-1.5 ${className}`}>
       <span className="badge badge-yellow !text-[10px] font-semibold" title="Victoria por W.O. (no se presentó la otra pareja)">W.O.</span>

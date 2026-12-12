@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { GENEROS, TIPO_TORNEO, errMsg, categoriasDe } from '../../utils/torneos';
 import { CategoriasMultiSelect } from './CategoriasSelect';
 import FormatoRelampago from './FormatoRelampago';
+import FormatoZonaUnica from './FormatoZonaUnica';
 import * as fmt from '../../utils/formatoPartido';
 
 const INICIAL = {
@@ -90,7 +91,9 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
             partido compensatorio que solo suma para su rival: todas las parejas computan 3 partidos.
           </p>
         )}
-        {fmt.esRelampago(f) && <FormatoRelampago value={f.formato_partidos} onChange={v => set('formato_partidos', v)} />}
+        {fmt.esZonaUnica(f)
+          ? <FormatoZonaUnica value={f.formato_partidos} onChange={v => set('formato_partidos', v)} />
+          : fmt.esRelampago(f) && <FormatoRelampago value={f.formato_partidos} onChange={v => set('formato_partidos', v)} />}
         <p className="md:col-span-2 -mt-2 text-[11px] text-muted-foreground">
           {TIPO_TORNEO[f.tipo]?.hint}. {f.tipo === 'anual' && 'Los puntos de cada pareja salen del ranking anual de la liga y la categoría en la que juega (suma de ambos jugadores); al finalizar cada categoría se suman en esa misma liga y categoría.'}
         </p>
@@ -109,10 +112,14 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
           <Campo label="Cupo (parejas)"><input type="number" min="2" className="input" value={f.cupo_parejas} onChange={num('cupo_parejas')} /></Campo>
           <Campo label="Inscripción ($ por pareja)"><input type="number" min="0" className="input" value={f.precio_inscripcion} onChange={num('precio_inscripcion')} /></Campo>
         </div>
+        {fmt.esZonaUnica(f) ? (
+          <p className="text-xs text-muted-foreground self-center">Zona única con todas las parejas inscriptas · clasifican el 1° y el 2° a la final.</p>
+        ) : (
         <div className="grid grid-cols-2 gap-2">
           <Campo label="Parejas por zona"><input type="number" min="2" max="6" className="input" value={fmt.esTodosContraTodos(f) ? 4 : f.parejas_por_zona} disabled={fmt.esTodosContraTodos(f)} title={fmt.esTodosContraTodos(f) ? 'Todos contra todos: 4 (o 5) por zona, automático' : undefined} onChange={num('parejas_por_zona')} /></Campo>
           <Campo label="Clasifican por zona"><input type="number" min="1" max="4" className="input" value={f.clasifican_por_zona} onChange={num('clasifican_por_zona')} /></Campo>
         </div>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Campo label="Duración partido (min)"><input type="number" min="30" max="180" step="15" className="input" value={f.duracion_partido} disabled={bloqueado} onChange={num('duracion_partido')} /></Campo>
           <Campo label="Descanso mínimo (min)"><input type="number" min="0" step="15" className="input" value={f.descanso_minimo} onChange={num('descanso_minimo')} /></Campo>

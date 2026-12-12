@@ -157,6 +157,7 @@ club.get ('/torneos/:torneoId/inscripciones/auditoria', loadTorneo, inscr.audito
 club.post('/torneos/:torneoId/zonas/preview',           loadTorneo, torneos.previewZonas);   // siembra en serpiente, sin guardar
 club.post('/torneos/:torneoId/zonas/generar',           loadTorneo, torneos.generarZonas);
 club.get ('/torneos/:torneoId/zonas/historial',         loadTorneo, torneos.historialZonas);
+club.put ('/torneos/:torneoId/zonas/:zonaId/desempate', requireClubAdmin, loadTorneo, torneos.desempateZona);   // Zona Única: sorteo manual (administrador)
 club.post('/torneos/:torneoId/llave/generar',           loadTorneo, torneos.generarLlave);
 club.delete('/torneos/:torneoId/categorias/:categoriaId/llave', soloAdminGeneral, loadTorneo, torneos.borrarLlave);   // solo Administrador General
 club.put ('/torneos/:torneoId/categorias/:categoriaId/llave-inicio', loadTorneo, torneos.inicioLlave);   // día y hora de inicio de la llave

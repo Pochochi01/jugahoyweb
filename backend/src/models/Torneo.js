@@ -30,7 +30,7 @@ const Torneo = sequelize.define('Torneo', {
   tercer_set:         { type: DataTypes.ENUM('set', 'super_tiebreak'), defaultValue: 'set' },
   // Modalidad: 'tradicional' | 'relampago' (Relámpago con Zonas y Llaves APA) | 'relampago_rr' (Relámpago Todos contra Todos por Zonas)
   // Nombres en formatoPartido.FORMATOS; los relámpago usan la regla de partido configurable por fase
-  formato:            { type: DataTypes.ENUM('tradicional', 'relampago', 'relampago_rr'), allowNull: false, defaultValue: 'tradicional' },
+  formato:            { type: DataTypes.ENUM('tradicional', 'relampago', 'relampago_rr', 'zona_unica'), allowNull: false, defaultValue: 'tradicional' },
   formato_partidos:   { type: DataTypes.JSON, allowNull: true },   // { zonas, cuartos, semifinal, final } (formatoPartido.js)
   puntos_asignados:   { type: DataTypes.BOOLEAN, defaultValue: false },
 }, { tableName: 'torneos' });

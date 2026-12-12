@@ -413,6 +413,7 @@ async function prepararSiembra(torneo, { categoria_id, incluirPendientes = false
     order: [['id', 'ASC']],
   });
   if (parejas.length < 2) throw httpError(409, `${rk.nombreCat(cat)}: se necesitan al menos 2 parejas ${incluirPendientes ? 'inscriptas' : 'pagadas'}.`);
+  if (fmt.esZonaUnica(torneo) && parejas.length < 3) throw httpError(409, `${rk.nombreCat(cat)}: la Zona Única necesita al menos 3 parejas ${incluirPendientes ? 'inscriptas' : 'pagadas'} (los 2 primeros juegan la final).`);
 
   // Inscripciones inteligentes: duplicados (DNI, email, teléfono, jugador), parejas completas y datos obligatorios
   const problemas = inscr.inconsistencias(parejas);
@@ -454,6 +455,7 @@ async function prepararSiembra(torneo, { categoria_id, incluirPendientes = false
 /** Vista previa de las zonas (no guarda nada). */
 /** Zonas de la modalidad "todos contra todos" (o undefined = según parejas_por_zona). */
 function cantidadZonasDe(torneo, n) {
+  if (fmt.esZonaUnica(torneo)) return 1;   // Zona Única: todas las parejas en una zona
   return fmt.esTodosContraTodos(torneo) ? fx.cantidadZonasTodosContraTodos(n) : undefined;
 }
 
@@ -533,7 +535,10 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
       }
       const ids = grupo.map(p => p.id);   // ya vienen en orden de numero_zona
       const key = (n) => `${zona.id}-${n}`;
-      if (rr) {
+      if (fmt.esZonaUnica(torneo)) {
+        // Zona Única: todas contra todas, todos los partidos puntúan (sin compensatorio)
+        fx.roundRobin(ids).forEach(([a, b], k) => cruces.push({ key: key(k + 1), zona_id: zona.id, orden: k + 1, pareja1_id: a, pareja2_id: b, despuesDe: [] }));
+      } else if (rr) {
         // Relámpago todos contra todos: todos contra todos equilibrado; zona de 5 → sorteo + compensatorio
         const semilla = crypto.randomInt(1, 2 ** 31 - 1);
         const { cruces: fixture, sorteo } = fx.fixtureZonaEquilibrada(ids, fx.rngDesdeSemilla(semilla));
@@ -680,13 +685,14 @@ async function recalcularTablaZona(zonaId, transaction) {
   // Relámpago con zonas a 2 sets + súper TB: el súper TB cuenta como set pero sus puntos no son games
   const torneo = await Torneo.findByPk(zona.torneo_id, { attributes: ['formato', 'formato_partidos', 'tercer_set'], transaction });
   const regla = fmt.esRelampago(torneo) ? fmt.reglaPartido(torneo, 'zona') : null;
-  const filas = fx.tablaZona(zona.parejas, zona.partidos, { superTb: regla ? fmt.indiceSuperTb(regla) : -1 });
+  // Zona Única: 1 punto por set, desempates puntos → dif. sets → sets ganados → entre sí → sorteo manual
+  const filas = fx.tablaZona(zona.parejas, zona.partidos, { superTb: regla ? fmt.indiceSuperTb(regla) : -1, ...fmt.opcionesTabla(torneo), desempate: zona.desempate || null });
   await TorneoTablaPosicion.destroy({ where: { zona_id: zonaId }, transaction });
   await TorneoTablaPosicion.bulkCreate(filas.map(r => ({
     torneo_id: zona.torneo_id, zona_id: zonaId, pareja_id: r.pareja_id, posicion: r.posicion,
     pj: r.pj, pg: r.pg, pp: r.pp, puntos: r.puntos,
     sets_favor: r.sf, sets_contra: r.sc, games_favor: r.gf, games_contra: r.gc,
-    diferencia_sets: r.dif_sets, diferencia_games: r.dif_games,
+    diferencia_sets: r.dif_sets, diferencia_games: r.dif_games, empate_grupo: r.empate_grupo ?? null,
   })), { transaction });
 }
 
@@ -712,10 +718,14 @@ async function tablasDeZonas(torneo, publico = false, categoriaId = null) {
       siembra: parejaDe(r.pareja_id)?.siembra ?? null,
       puntos_ranking: parejaDe(r.pareja_id)?.puntos_totales ?? 0,
       pareja_sorteada: z.pareja_sorteada_id === r.pareja_id,
+      empate_grupo: r.empate_grupo ?? null,
+      pe: Math.max(0, r.pj - r.pg - r.pp),   // empates (Zona Única: 2 sets 1-1)
     }));
     return {
       zona_id: z.id, categoria_id: z.categoria_id, nombre: z.nombre, tabla,
       pareja_sorteada_id: z.pareja_sorteada_id || null,
+      // Zona Única: tabla por sets (1 punto por set), clasifican 1° y 2° a la final, sorteo manual
+      ...(fmt.esZonaUnica(torneo) && { tabla_sets: true, clasifican: 2, desempate: z.desempate || null }),
       ...(z.sorteo && !publico && { sorteo: z.sorteo }),
       ...(z.sorteo && publico && { sorteo: { fecha: z.sorteo.fecha, semilla: z.sorteo.semilla, rival_id: z.sorteo.rival_id } }),
       completa: z.partidos.every(p => ['jugado', 'walkover'].includes(p.estado)) };
@@ -827,6 +837,33 @@ function historialPuntajes(torneo, { jugadorId } = {}) {
  * Solo el Administrador General (lo controla la ruta). Si la categoría ya asignó puntos al
  * ranking anual se bloquea: borrar la llave dejaría el ranking inconsistente.
  */
+/**
+ * Zona Única · sorteo manual del administrador para un empate que ningún criterio resolvió.
+ * @param {number[]} orden  ids de pareja de la zona, en el orden decidido (las empatadas, o todas)
+ * Recalcula la tabla y, si la zona está completa, arma la final.
+ */
+async function definirDesempate(torneo, zonaId, orden, { usuario = {} } = {}) {
+  if (!fmt.esZonaUnica(torneo)) throw httpError(400, 'El sorteo manual es de la modalidad Zona Única.');
+  const zona = await TorneoZona.findOne({ where: { id: Number(zonaId), torneo_id: torneo.id }, include: [{ model: TorneoPareja, as: 'parejas', attributes: ['id'] }] });
+  if (!zona) throw httpError(404, 'Zona no encontrada.');
+  const tc = await TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: zona.categoria_id } });
+  if (tc && tc.estado !== 'zonas') throw httpError(409, 'La final ya está armada: borrá la llave para cambiar el sorteo.');
+  const ids = new Set(zona.parejas.map(p => p.id));
+  const lista = Array.isArray(orden) ? orden.map(Number) : [];
+  if (lista.length < 2 || new Set(lista).size !== lista.length || lista.some(id => !ids.has(id))) throw httpError(400, 'Indicá el orden de las parejas empatadas (al menos 2, de esta zona, sin repetir).');
+  const desempate = { ...(zona.desempate || {}) };
+  lista.forEach((id, i) => { desempate[id] = i + 1; });
+  await sequelize.transaction(async (t) => {
+    await zona.update({ desempate }, { transaction: t });
+    await recalcularTablaZona(zona.id, t);
+  });
+  console.log(`[torneos] torneo ${torneo.id} · zona ${zona.id}: sorteo manual ${lista.join(' > ')} · ${usuario?.nombre || '?'}`);
+  let llave = null;
+  const pendientes = await TorneoPartido.count({ where: { zona_id: zona.id, estado: { [Op.notIn]: ['jugado', 'walkover'] } } });
+  if (!pendientes && tc?.estado === 'zonas') llave = await generarLlave(await Torneo.findByPk(torneo.id), { categoria_id: zona.categoria_id }).catch(err => ({ error: err.message }));
+  return { ok: true, llave, tabla: (await tablasDeZonas(torneo, false, zona.categoria_id)).find(z => z.zona_id === zona.id)?.tabla || [] };
+}
+
 async function borrarLlave(torneo, categoriaId, { usuario = {} } = {}) {
   const tc = await resolverCategoria(torneo, categoriaId);
   const cat = tc.categoria_id;
@@ -861,6 +898,13 @@ async function generarLlave(torneo, { categoria_id, forzar = false, notificar = 
   // Validación antes de guardar: sin faltantes, sin duplicados, sin cruces de la misma zona en 1ª ronda
   const zonaDe = (id) => zonas.findIndex(z => z.tabla.some(r => r.pareja_id === id));
   // (el armado genérico puede no evitarlo, ej. 1 sola zona: se valida estricto solo con regla oficial)
+  // Zona Única: si el 2° y el 3° quedaron empatados en todo, decide el sorteo del administrador
+  if (fmt.esZonaUnica(torneo)) {
+    const [, seg, ter] = zonas[0]?.tabla || [];
+    if (seg?.empate_grupo && seg.empate_grupo === ter?.empate_grupo) {
+      throw Object.assign(httpError(409, `Empate en el 2° puesto entre ${seg.pareja} y ${ter.pareja}: definí el sorteo para armar la final.`), { codigo: 'EMPATE_SORTEO' });
+    }
+  }
   const errores = validarLlave(cuadro, cuadro.regla ? { zonaDe, esperados: clasificados.length } : {});
   if (errores.length) throw httpError(409, `No se pudo armar la llave: ${errores.join('; ')}.`);
   const slots = await slotsDisponibles(torneo);
@@ -1160,14 +1204,23 @@ async function registrarResultado(torneo, partidoId, data, { usuario = {} } = {}
     // Validación estricta (services/torneos/resultValidation): sets 6-x / 7-5 / 7-6 + tie-break, o W.O. → 6-0 6-0
     // Torneo relámpago: la regla depende de la fase del partido (formatoPartido.reglaPartido)
     const regla = fmt.esRelampago(torneo) ? fmt.reglaPartido(torneo, partido.ronda) : null;
-    const { lado, sets, tie_breaks: tieBreaks, is_walkover: wo } = validateResult(data || {}, torneo.tercer_set, regla);
-    const ganadorId = lado === 1 ? partido.pareja1_id : partido.pareja2_id;
-    const perdedorId = lado === 1 ? partido.pareja2_id : partido.pareja1_id;
+    // Zona Única: el administrador eligió cargar "en sets" (2-1) o el detalle de cada set
+    const modo = fmt.modoCarga(torneo);
+    const d = { ...(data || {}) };
+    if (d.walkover_ganador == null) {
+      if (modo === 'sets' && d.marcador_sets == null) throw httpError(400, 'Este torneo se carga con el resultado en sets (ej. 2-1).');
+      if (modo !== 'sets') delete d.marcador_sets;
+    }
+    const { lado, sets, tie_breaks: tieBreaks, is_walkover: wo, marcador_sets: marcadorSets } = validateResult(d, torneo.tercer_set, regla);
+    // Empate (2 sets 1-1, solo fase regular de Zona Única)
+    if (lado === 0 && partido.ronda !== 'zona') throw httpError(400, 'La final no puede terminar empatada.');
+    const ganadorId = lado === 1 ? partido.pareja1_id : lado === 2 ? partido.pareja2_id : null;
+    const perdedorId = lado === 1 ? partido.pareja2_id : lado === 2 ? partido.pareja1_id : null;
 
     const destinos = await dependientes(partido, t);
 
     const datosRes = {
-      sets, tie_breaks: tieBreaks, ganador_id: ganadorId, is_walkover: wo,
+      sets, tie_breaks: tieBreaks, ganador_id: ganadorId, is_walkover: wo, marcador_sets: marcadorSets || null,
       cargado_por_id: usuario.id ?? null, cargado_por: usuario.nombre ?? null, cargado_at: new Date(),
     };
     const [res] = await TorneoResultado.findOrCreate({
@@ -1246,7 +1299,7 @@ async function despacharAvisos(torneo, avisos) {
       if (a.tipo === 'resultado' || a.tipo === 'proximo') {
         const p = await cargarPartido(a.partidoId);
         const texto = a.tipo === 'resultado'
-          ? notifier.mensajes.resultado(torneo, p, p.resultado, p.resultado.ganador_id === p.pareja1_id ? p.pareja1 : p.pareja2)
+          ? notifier.mensajes.resultado(torneo, p, p.resultado, !p.resultado.ganador_id ? null : p.resultado.ganador_id === p.pareja1_id ? p.pareja1 : p.pareja2)   // null = empate
           : notifier.mensajes.proximoPartido(torneo, p, canchaLabel(p.field));
         if (a.tipo === 'proximo' && !p.fecha) continue;
         for (const par of [p.pareja1, p.pareja2]) if (par) notifier.aPareja(club, par, texto);
@@ -1478,6 +1531,7 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
     ultima_modificacion: ultimas.get(p.id) || null,
     resultado: p.resultado ? {
       sets: p.resultado.sets, tie_breaks: p.resultado.tie_breaks || [], ganador_id: p.resultado.ganador_id,
+      marcador_sets: p.resultado.marcador_sets || null,
       is_walkover: Boolean(p.resultado.is_walkover) || p.estado === 'walkover',
       ...(!publico && { cargado_por: p.resultado.cargado_por, cargado_at: p.resultado.cargado_at }),
     } : null,
@@ -1507,7 +1561,7 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
 module.exports = {
   httpError, canchaLabel, incluirPartido,
   inscribirPareja, confirmarPago, emitirTickets, sincronizarAgenda, conTransaccion, eliminarTorneo,
-  slotsDisponibles, generarZonas, generarLlave, tablasDeZonas, rankingJugadores,
+  slotsDisponibles, generarZonas, generarLlave, tablasDeZonas, rankingJugadores, definirDesempate,
   registrarResultado, quitarResultado, recalcularTablaZona, puntosRanking, notificarProximos, reprogramarPartido, fixture,
   categoriasDe, resolverCategoria, sincronizarEstado, modificarPuntaje, historialPuntajes,
   previsualizarZonas, prepararSiembra, historialZonas, historialPartido, configurarInicioLlave, llavePrevista, simularLlaves,

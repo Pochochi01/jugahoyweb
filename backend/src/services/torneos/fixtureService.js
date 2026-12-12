@@ -496,22 +496,49 @@ function resumenSets(sets, superTb = -1) {
 }
 
 /**
+ * Criterios de desempate (en orden). Cada uno compara dos filas; 0 = siguen empatadas.
+ * Arquitectura abierta: agregar un criterio = agregar una entrada y nombrarlo en `criterios`.
+ *   h2h     resultado entre sí (solo partidos que puntúan para las dos)
+ *   manual  sorteo del administrador (torneo_zonas.desempate)
+ */
+const CRITERIOS = {
+  puntos:      (x, y) => y.puntos - x.puntos,
+  dif_sets:    (x, y) => y.dif_sets - x.dif_sets,
+  dif_games:   (x, y) => y.dif_games - x.dif_games,
+  sets_favor:  (x, y) => y.sf - x.sf,
+  h2h:         (x, y, ctx) => { const g = ctx.h2h.get([x.pareja_id, y.pareja_id].sort().join('|')); return g === x.pareja_id ? -1 : g === y.pareja_id ? 1 : 0; },
+  manual:      (x, y, ctx) => { const a = ctx.desempate?.[x.pareja_id], b = ctx.desempate?.[y.pareja_id]; return a != null && b != null ? a - b : 0; },
+};
+const CRITERIOS_DEFAULT = ['puntos', 'dif_sets', 'dif_games', 'h2h'];
+
+/**
  * Tabla de posiciones de una zona.
  * @param {Array<{id}>} parejas
- * @param {Array<{pareja1_id, pareja2_id, estado, resultado:{sets, ganador_id}}>} partidos
- * @returns {Array<{pareja_id, pj, pg, pp, puntos, sf, sc, gf, gc, dif_sets, dif_games, posicion}>}
+ * @param {Array<{pareja1_id, pareja2_id, estado, resultado:{sets, ganador_id, marcador_sets?}}>} partidos
+ * @param {{ superTb?: number, puntosPorSet?: boolean, criterios?: string[], desempate?: object }} opts
+ *   superTb       índice del súper tie-break en los sets (suma set, no games)
+ *   puntosPorSet  Zona Única: puntos = sets ganados (1 por set); admite empates (2 sets 1-1)
+ *   criterios     orden de desempate (default: puntos, dif. sets, dif. games, entre sí)
+ *   desempate     sorteo manual { pareja_id: orden } (criterio 'manual')
+ * @returns {Array<{pareja_id, pj, pg, pp, pe, puntos, sf, sc, gf, gc, dif_sets, dif_games, posicion, empate_grupo}>}
  */
-function tablaZona(parejas, partidos, { superTb = -1 } = {}) {
+function tablaZona(parejas, partidos, { superTb = -1, puntosPorSet = false, criterios = null, desempate = null } = {}) {
+  const agrupado = Array.isArray(criterios);
+  if (!agrupado) criterios = CRITERIOS_DEFAULT;
   const t = new Map(parejas.map(p => [p.id, {
-    pareja_id: p.id, pj: 0, pg: 0, pp: 0, puntos: 0, sf: 0, sc: 0, gf: 0, gc: 0, no_puntuables: 0,
+    pareja_id: p.id, pj: 0, pg: 0, pp: 0, pe: 0, puntos: 0, sf: 0, sc: 0, gf: 0, gc: 0, no_puntuables: 0,
   }]));
   const h2h = new Map(); // 'a|b' → ganador
 
   for (const m of partidos) {
-    if (!['jugado', 'walkover'].includes(m.estado) || !m.resultado?.ganador_id) continue;
+    if (!['jugado', 'walkover'].includes(m.estado) || !m.resultado) continue;
+    const empate = !m.resultado.ganador_id;
+    if (empate && !puntosPorSet) continue;   // en las demás modalidades no hay empates
     const a = t.get(m.pareja1_id), b = t.get(m.pareja2_id);
     if (!a || !b) continue;
-    const { s1, s2, g1, g2 } = resumenSets(m.resultado.sets, superTb);
+    // Resultado cargado solo en sets (ej. 2-1): sets sin games
+    const ms = m.resultado.marcador_sets;
+    const { s1, s2, g1, g2 } = Array.isArray(ms) ? { s1: Number(ms[0]) || 0, s2: Number(ms[1]) || 0, g1: 0, g2: 0 } : resumenSets(m.resultado.sets, superTb);
     const ganaA = m.resultado.ganador_id === m.pareja1_id;
     const wo = m.estado === 'walkover';
     // Partido compensatorio (Relámpago todos contra todos, zona de 5): para la pareja sorteada NO cuenta
@@ -521,22 +548,54 @@ function tablaZona(parejas, partidos, { superTb = -1 } = {}) {
     if (!cuentaB) b.no_puntuables++;
     if (cuentaA) { a.pj++; a.sf += s1; a.sc += s2; a.gf += g1; a.gc += g2; }
     if (cuentaB) { b.pj++; b.sf += s2; b.sc += s1; b.gf += g2; b.gc += g1; }
+    if (empate) {
+      if (cuentaA) a.pe++;
+      if (cuentaB) b.pe++;
+      continue;
+    }
     const [gan, per] = ganaA ? [a, b] : [b, a];
     const [cuentaGan, cuentaPer] = ganaA ? [cuentaA, cuentaB] : [cuentaB, cuentaA];
-    if (cuentaGan) { gan.pg++; gan.puntos += PUNTOS_VICTORIA; }
-    if (cuentaPer) { per.pp++; per.puntos += wo ? PUNTOS_WO : PUNTOS_DERROTA; }
+    if (cuentaGan) { gan.pg++; gan.puntos += puntosPorSet ? 0 : PUNTOS_VICTORIA; }
+    if (cuentaPer) { per.pp++; per.puntos += puntosPorSet ? 0 : (wo ? PUNTOS_WO : PUNTOS_DERROTA); }
     // El enfrentamiento directo solo vale entre partidos que puntúan para las dos
     if (cuentaA && cuentaB) h2h.set([m.pareja1_id, m.pareja2_id].sort().join('|'), m.resultado.ganador_id);
   }
 
-  const filas = [...t.values()].map(r => ({ ...r, dif_sets: r.sf - r.sc, dif_games: r.gf - r.gc }));
-  filas.sort((x, y) =>
-    (y.puntos - x.puntos) || (y.dif_sets - x.dif_sets) || (y.dif_games - x.dif_games)
-    // desempate por enfrentamiento directo
-    || (h2h.get([x.pareja_id, y.pareja_id].sort().join('|')) === x.pareja_id ? -1
-      : h2h.get([x.pareja_id, y.pareja_id].sort().join('|')) === y.pareja_id ? 1 : 0)
-    || (x.pareja_id - y.pareja_id));
-  filas.forEach((f, i) => { f.posicion = i + 1; });
+  const filas = [...t.values()].map(r => ({ ...r, ...(puntosPorSet && { puntos: r.sf }), dif_sets: r.sf - r.sc, dif_games: r.gf - r.gc }));
+  const ctx = { h2h, desempate };
+  // Modalidades existentes (criterios por defecto): ordenamiento de siempre (comparación de a pares)
+  if (!agrupado) {
+    const lista = criterios.filter(c => CRITERIOS[c]);
+    filas.sort((x, y) => { for (const c of lista) { const dd = CRITERIOS[c](x, y, ctx); if (dd) return dd; } return x.pareja_id - y.pareja_id; });
+    filas.forEach((f, i) => { f.posicion = i + 1; f.empate_grupo = null; });
+    return filas;
+  }
+  // Zona Única: desempate POR GRUPOS. Se aplica cada criterio solo a las parejas que siguen empatadas;
+  // "entre sí" = mini tabla de victorias entre las empatadas (con 3 o más, un empate circular sigue
+  // empatado); lo que no resuelve ningún criterio queda para el sorteo del administrador.
+  const valor = (c, f, grupo) => {
+    if (c === 'h2h') return -grupo.filter(o => o !== f && h2h.get([f.pareja_id, o.pareja_id].sort().join('|')) === f.pareja_id).length;
+    if (c === 'manual') return desempate?.[f.pareja_id] ?? Infinity;
+    // criterios numéricos: comparar contra cero da -valor (menor = mejor posición)
+    return CRITERIOS[c](f, { puntos: 0, dif_sets: 0, dif_games: 0, sf: 0 }, ctx);
+  };
+  const orden = (grupo, i) => {
+    if (grupo.length < 2 || i >= criterios.length) return [grupo];
+    const c = criterios[i];
+    if (c === 'manual' && !grupo.every(f => desempate?.[f.pareja_id] != null)) return [grupo];   // sorteo incompleto: sigue empatado
+    const v = new Map(grupo.map(f => [f, valor(c, f, grupo)]));
+    const ordenado = [...grupo].sort((x, y) => (v.get(x) - v.get(y)) || (x.pareja_id - y.pareja_id));
+    const sub = [];
+    for (const f of ordenado) { const ult = sub.at(-1); if (ult && v.get(ult[0]) === v.get(f)) ult.push(f); else sub.push([f]); }
+    return sub.flatMap(g => orden(g, i + 1));
+  };
+  const grupos = orden(filas, 0);
+  let n = 0, nGrupo = 0;
+  filas.length = 0;
+  for (const g of grupos) {
+    const empate = g.length > 1 ? ++nGrupo : null;
+    for (const f of g) filas.push({ ...f, posicion: ++n, empate_grupo: empate });
+  }
   return filas;
 }
 
@@ -693,7 +752,7 @@ module.exports = {
   plazasLlave, rondaInicial, armarLlavePorZonas,
   PUNTOS_VICTORIA, PUNTOS_DERROTA, ORDEN_RONDAS,
   toMin, toHHMM, diasEntre, validarFranjas,
-  ordenSecuencial,
+  ordenSecuencial, CRITERIOS, CRITERIOS_DEFAULT,
   cantidadZonasTodosContraTodos, tamaniosZonas, rngDesdeSemilla, fixtureZonaEquilibrada, puntuablesPorPareja,
   armarZonas, serpentina, cantidadZonas, generateSnakeSeedingZones, ordenarPorRanking, compararSiembra, crucesZona4, nombreZona, roundRobin,
   validarSet, validarTieBreak, validarResultado,

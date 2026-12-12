@@ -41,7 +41,9 @@
     "test:relampago:rr:e2e": "node tests/relampago-rr.e2e.js",
     "test:canchas": "node tests/canchas-nombre.e2e.js",
     "test:relampago:orden": "node --test tests/relampago-orden.test.js",
-    "test:chat-web": "node tests/chat-web.e2e.js"
+    "test:chat-web": "node tests/chat-web.e2e.js",
+    "test:zona-unica": "node --test tests/zona-unica.test.js",
+    "test:zona-unica:e2e": "node tests/zona-unica.e2e.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.24",

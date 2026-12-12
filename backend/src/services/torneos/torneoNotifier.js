@@ -131,7 +131,7 @@ const mensajes = {
   resultado(torneo, partido, resultado, ganador) {
     return `📊 *Resultado — ${torneo.nombre}*\n\n${RONDA_LABEL[partido.ronda]}\n` +
       `${nombrePareja(partido.pareja1)} vs ${nombrePareja(partido.pareja2)}\n` +
-      `${partido.estado === 'walkover' ? 'W.O.' : setsTxt(resultado.sets, resultado.tie_breaks)}\n🏆 Ganó: *${nombrePareja(ganador)}*\n\n` +
+      `${partido.estado === 'walkover' ? 'W.O.' : Array.isArray(resultado.marcador_sets) ? `${resultado.marcador_sets.join('-')} en sets` : setsTxt(resultado.sets, resultado.tie_breaks)}\n${ganador ? `🏆 Ganó: *${nombrePareja(ganador)}*` : '🤝 Empate'}\n\n` +
       `Posiciones: ${linkTorneo(torneo)}`;
   },
   finalistas(torneo, pareja) {

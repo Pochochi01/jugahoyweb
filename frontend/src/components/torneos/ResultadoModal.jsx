@@ -64,7 +64,14 @@ export default function ResultadoModal({ torneo, p, categoriaNombre, onSave, onC
   const relampago = fmt.esRelampago(torneo);
   const regla = useMemo(() => fmt.reglaPartido(torneo, p.ronda), [torneo, p.ronda]);
   const unSet = fmt.TIPOS[regla.tipo].sets === 1;
-  const superTB = fmt.indiceSuperTb(regla) === 2;
+  // Índice del súper tie-break (3º set; 0 si el partido ES un súper TB) y 2 sets fijos con empate (Zona Única)
+  const iStb = fmt.indiceSuperTb(regla);
+  const superTB = iStb >= 0;
+  const dosFijos = Boolean(fmt.TIPOS[regla.tipo].empate);
+  // Zona Única configurada "Resultado en sets": se carga solo cuántos sets ganó cada pareja (ej. 2-1)
+  const porSets = fmt.modoCarga(torneo) === 'sets';
+  const marcadores = useMemo(() => fmt.marcadoresValidos(regla), [regla]);
+  const [marcador, setMarcador] = useState(() => (Array.isArray(p.resultado?.marcador_sets) && !p.resultado.is_walkover ? p.resultado.marcador_sets.map(Number) : null));
   const maxG = relampago ? fmt.maxGames(regla) : MAX_GAMES;
   const digG = maxG > 9 ? 2 : 1;
   const iniciales = unSet ? 1 : 2;
@@ -84,19 +91,19 @@ export default function ResultadoModal({ torneo, p, categoriaNombre, onSave, onC
   const set3Ref = useRef(null);
   const nombre = (l) => p[`pareja${l}`]?.nombre || (l === 1 ? 'Pareja A' : 'Pareja B');
 
-  const esTb = (i) => !(i === 2 && superTB) && sets[i] && (relampago
+  const esTb = (i) => !(i === iStb) && sets[i] && (relampago
     ? sets[i].every(v => v !== '') && fmt.esSetConTb(sets[i].map(num), regla)
     : Math.max(num(sets[i][0]), num(sets[i][1])) === 7 && Math.min(num(sets[i][0]), num(sets[i][1])) === 6);
   const completo = (i) => sets[i]?.every(v => v !== '');
   const ganadorSet = (i) => {
     if (!completo(i)) return null;
     const [x, y] = sets[i].map(num);
-    const e = i === 2 && superTB ? vStb([x, y]) : vSet([x, y], esTb(i) ? tbs[i].map(num) : null, i + 1);
+    const e = i === iStb ? vStb([x, y]) : vSet([x, y], esTb(i) ? tbs[i].map(num) : null, i + 1);
     if (e && !(esTb(i) && tbs[i].some(v => v === ''))) return null;   // set inválido
     return x > y ? 1 : 2;
   };
   const g1 = ganadorSet(0), g2 = ganadorSet(1);
-  const necesitaTercero = !unSet && Boolean(g1 && g2 && g1 !== g2);
+  const necesitaTercero = !unSet && !dosFijos && Boolean(g1 && g2 && g1 !== g2);
 
   // 3er set automático: aparece si van 1-1 y desaparece (limpio) si deja de hacer falta
   useEffect(() => {
@@ -130,7 +137,7 @@ export default function ResultadoModal({ torneo, p, categoriaNombre, onSave, onC
   const todoCompleto = sets.every((_, i) => completo(i)) && tbs.every((t, i) => !esTb(i) || t.every(v => v !== ''));
   const errorDeSet = (i) => {
     if (!completo(i) || (esTb(i) && tbs[i].some(v => v === ''))) return null;
-    return i === 2 && superTB ? vStb(setsN[i]) : vSet(setsN[i], tbsN[i], i + 1);
+    return i === iStb ? vStb(setsN[i]) : vSet(setsN[i], tbsN[i], i + 1);
   };
   const errorGeneral = todoCompleto ? vResultado(setsN, tbsN) : null;
 
@@ -138,8 +145,17 @@ export default function ResultadoModal({ torneo, p, categoriaNombre, onSave, onC
   const continuar = () => {
     if (!todoCompleto) { setError('Completá todos los casilleros.'); return; }
     if (errorGeneral) { setError(errorGeneral); return; }
-    const ganador = setsN.filter(([a, b]) => a > b).length > setsN.filter(([a, b]) => b > a).length ? 1 : 2;
+    const ga = setsN.filter(([a, b]) => a > b).length, gb = setsN.filter(([a, b]) => b > a).length;
+    const ganador = ga > gb ? 1 : gb > ga ? 2 : 0;   // 0 = empate (2 sets 1-1, Zona Única)
     setPayload({ datos: { sets: setsN, tie_breaks: tbsN }, ganador, texto: textoSets(setsN, tbsN) });
+    setModo('confirmar');
+  };
+  const continuarSets = () => {
+    if (!marcador) { setError('Elegí cuántos sets ganó cada pareja.'); return; }
+    const err = capturar(() => fmt.validarMarcador(marcador, regla));
+    if (err) { setError(err); return; }
+    const [a, b] = marcador;
+    setPayload({ datos: { marcador_sets: [a, b] }, ganador: a > b ? 1 : b > a ? 2 : 0, texto: `${a}-${b} en sets` });
     setModo('confirmar');
   };
   const confirmarWo = () => {
@@ -155,7 +171,7 @@ export default function ResultadoModal({ torneo, p, categoriaNombre, onSave, onC
   const onKeyDownForm = (e) => {
     if (e.key !== 'Enter' || enviando) return;
     e.preventDefault();
-    if (modo === 'carga') continuar();
+    if (modo === 'carga') (porSets ? continuarSets : continuar)();
     else if (modo === 'wo') confirmarWo();
     else guardar();
   };
@@ -180,13 +196,46 @@ export default function ResultadoModal({ torneo, p, categoriaNombre, onSave, onC
             <strong>Partido compensatorio.</strong> Este encuentro otorga puntos únicamente a la pareja rival debido al sistema de equilibrio de la zona. Se registra el resultado real; a {(p.puntua_pareja1 === false ? p.pareja1 : p.pareja2)?.nombre || 'la pareja sorteada'} no le suma.
           </div>
         )}
-        {modo === 'carga' && (
+        {modo === 'carga' && porSets && (
+          <>
+            <div className="space-y-2">
+              <div className="text-sm font-semibold">Sets ganados</div>
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs text-muted-foreground">
+                <span className="truncate">A · {nombre(1)}</span><span /><span className="truncate text-right">{nombre(2)} · B</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Resultado en sets">
+                {marcadores.map(([a, b]) => {
+                  const sel = marcador && marcador[0] === a && marcador[1] === b;
+                  return (
+                    <button key={`${a}-${b}`} type="button" role="radio" aria-checked={sel} onClick={() => { setMarcador([a, b]); setError(''); }}
+                      className={`min-h-[56px] rounded-xl border text-lg font-semibold tabular-nums transition-colors ${sel ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:bg-muted/50'}`}>
+                      <span className="text-[10px] font-bold text-muted-foreground mr-1">A</span>{a} – {b}<span className="text-[10px] font-bold text-muted-foreground ml-1">B</span>
+                      <span className="block text-[11px] font-normal text-muted-foreground">{a > b ? 'gana A' : b > a ? 'gana B' : 'empate'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              <span className="font-semibold text-amber-400">{fmt.describirRegla(regla)}.</span> Cada set ganado suma 1 punto en la tabla.
+            </p>
+            {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-outline text-sm !text-amber-400 !border-amber-500/40" onClick={() => { setError(''); setModo('wo'); }}><Flag className="w-4 h-4" /> Victoria por W.O.</button>
+              <span className="flex-1" />
+              <button type="button" className="btn-ghost text-sm" onClick={onClose}>Cancelar</button>
+              <button type="button" className="btn-primary text-sm" disabled={!marcador} onClick={continuarSets}>Continuar</button>
+            </div>
+          </>
+        )}
+
+        {modo === 'carga' && !porSets && (
           <>
             <div className="space-y-3">
               {sets.map((s, i) => {
                 const err = errorDeSet(i);
                 const g = !err && completo(i) && (!esTb(i) || tbs[i].every(v => v !== '')) ? (num(s[0]) > num(s[1]) ? 1 : 2) : null;
-                const stb = i === 2 && superTB;
+                const stb = i === iStb;
                 return (
                   <div key={i} ref={i === 2 ? set3Ref : undefined} className={`rounded-xl border px-3 py-3 ${i === 2 ? 'border-primary/50 bg-primary/5' : 'border-border'}`}>
                     <div className="flex items-center gap-3">
@@ -223,7 +272,9 @@ export default function ResultadoModal({ torneo, p, categoriaNombre, onSave, onC
               {relampago ? (
                 <>
                   <span className="font-semibold text-amber-400">Relámpago · {fmt.describirRegla(regla)}.</span>{' '}
-                  Sets a {regla.games}: {fmt.ayudaSet(regla)}{superTB && `. Si van 1 set a 1, súper tie-break a ${regla.super_tiebreak}`}{regla.tipo === 'mejor_de_3' && '. El 3º aparece solo si van 1 set a 1'}.
+                  {regla.tipo === 'super_tb'
+                    ? `Se carga el súper tie-break a ${regla.super_tiebreak} (ej. ${regla.super_tiebreak}-${regla.super_tiebreak - 3}).`
+                    : <>Sets a {regla.games}: {fmt.ayudaSet(regla)}{iStb === 2 && `. Si van 1 set a 1, súper tie-break a ${regla.super_tiebreak}`}{regla.tipo === 'mejor_de_3' && '. El 3º aparece solo si van 1 set a 1'}{dosFijos && '. Se juegan los 2 sets: 1-1 es empate'}.</>}
                 </>
               ) : (<>
               Games de 0 a 7: 6-0 a 6-4, 7-5 o 7-6 (con tie-break a 7 y 2 de diferencia, ej. 7-4, 10-8). El 3º aparece solo si van 1 set a 1.
@@ -265,8 +316,10 @@ export default function ResultadoModal({ torneo, p, categoriaNombre, onSave, onC
           <div className="space-y-4">
             <div className="rounded-xl border border-primary/40 bg-primary/5 px-4 py-4 space-y-3">
               <div>
-                <div className="text-xs text-muted-foreground">Ganador</div>
-                <div className="font-semibold flex items-center gap-2"><Trophy className="w-4 h-4 text-yellow-400" />{nombre(payload.ganador)}</div>
+                <div className="text-xs text-muted-foreground">{payload.ganador === 0 ? 'Resultado del partido' : 'Ganador'}</div>
+                <div className="font-semibold flex items-center gap-2">
+                  {payload.ganador === 0 ? <>Empate · 1 punto para cada pareja</> : <><Trophy className="w-4 h-4 text-yellow-400" />{nombre(payload.ganador)}</>}
+                </div>
               </div>
               <div>
                 <div className="text-xs text-muted-foreground">Resultado</div>

@@ -48,6 +48,8 @@ function validateWalkover(data = {}, regla = null) {
 function validateResult(data = {}, tercerSet = 'set', regla = null) {
   if (data.walkover_ganador != null) return validateWalkover(data, regla);
   if (data.tie_breaks != null && !Array.isArray(data.tie_breaks)) throw badRequest('tie_breaks inválido.');
+  // Zona Única cargada "en sets" (ej. 2-1): el ganador y los puntos salen de los sets
+  if (regla && data.marcador_sets != null) return { ...fmt.validarMarcador(data.marcador_sets, regla), is_walkover: false };
   if (regla) return { ...fmt.validarResultado(data.sets, data.tie_breaks || [], regla), is_walkover: false };
   return { ...fx.validarResultado(data.sets, data.tie_breaks || [], tercerSet), is_walkover: false };
 }
