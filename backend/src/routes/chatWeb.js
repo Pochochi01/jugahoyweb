@@ -12,6 +12,7 @@
  *   POST /api/chat-web/sesiones/:id/mensajes   { texto } | { opcion_id }
  *   POST /api/chat-web/sesiones/:id/cerrar
  *   GET  /api/chat-web/sesiones/:id/eventos    SSE (mensajes, "escribiendo…", leído); token por ?access_token=
+ *   GET  /api/chat-web/turnos?complex_id=      "Ver mis turnos": próximos turnos del número en el complejo
  *
  * Seguridad: JWT en cabecera Authorization (no cookies → sin superficie CSRF; el SSE usa el token por
  * query como Jugahoy Pay), propiedad de la sesión verificada en cada llamada, opción tocada validada
@@ -48,6 +49,8 @@ router.get('/sesiones', h(req => svc.sesiones(req.ident)));
 router.get('/sesiones/:id', h(req => svc.historial(req.ident, req.params.id)));
 router.post('/sesiones/:id/mensajes', h(req => svc.enviar(req.ident, req.params.id, req.body || {})));
 router.post('/sesiones/:id/cerrar', h(req => svc.cerrar(req.ident, req.params.id)));
+// "4. Ver mis turnos": turnos del número de WhatsApp (token) en el complejo del token
+router.get('/turnos', h(req => svc.misTurnos(req.ident, req.query.complex_id)));
 
 router.get('/sesiones/:id/eventos', async (req, res) => {
   let desuscribir = null;

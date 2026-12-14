@@ -22,6 +22,7 @@ import InvitePage         from './pages/InvitePage';
 import PrivacyPage        from './pages/PrivacyPage';
 import ProtectedRoute     from './components/ProtectedRoute';
 import ChatTurnosPage     from './pages/player/ChatTurnosPage';
+import MisTurnosWaPage    from './pages/player/MisTurnosWaPage';
 import PWABadge           from './components/PWABadge';
 import { TorneosListPage, TorneoPublicPage, TorneoTicketPage } from './pages/torneos/TorneoPublicPages';
 import { OrganizadorLogin, OrganizadorPanel } from './pages/organizador/OrganizadorPages';
@@ -104,6 +105,8 @@ export default function App() {
       } />
       {/* Turnos por WhatsApp Web: chat con el chatbot del complejo (pide login y vuelve acá) */}
       <Route path="/chat-turnos/:complexId" element={<ChatTurnosPage />} />
+      {/* "4. Ver mis turnos" del chatbot: turnos del número de WhatsApp en el complejo (enlace firmado) */}
+      <Route path="/mis-turnos/:complexId" element={<MisTurnosWaPage />} />
       <Route path="/mis-turnos" element={
         <ProtectedRoute><MyBookingsPage /></ProtectedRoute>
       } />

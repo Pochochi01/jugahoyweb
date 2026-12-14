@@ -832,21 +832,19 @@ async function procesarMensaje(ctx, msg) {
         return;
       }
 
-      // Selección numérica del menú principal (1 a 5), igual que tocar la lista.
-      if (['1', '2', '3', '4', '5', ...(actividadesOn(ctx) ? ['6', '7'] : [])].includes(text)) {
-        if (text === '5') { await _sendChatWeb(ctx, from); return; }
-        if (text === '6') { await _sendActividadesMenu(ctx, from); return; }
-        if (text === '7') { await _sendMisActividades(ctx, from); return; }
+      // Selección numérica del menú principal (1 a 4; 5 y 6 si están las escuelas), igual que tocar la lista.
+      if (['1', '2', '3', '4', ...(actividadesOn(ctx) ? ['5', '6'] : [])].includes(text)) {
         if (text === '1') { await _sendContactButton(ctx, from); return; }
         if (text === '2') { await _sendWebButton(ctx, from); return; }
-        if (text === '4') { await _sendMisTurnos(ctx, from); return; }
-        pendingName.delete(from);        // opción 3: arranca el flujo de turnos
-        await _sendDaysMenu(ctx, from);
+        if (text === '3') { await _sendChatWeb(ctx, from); return; }       // Turnos por WhatsApp (chat web)
+        if (text === '4') { await _sendMisTurnos(ctx, from); return; }     // Ver mis turnos (web)
+        if (text === '5') { await _sendActividadesMenu(ctx, from); return; }
+        await _sendMisActividades(ctx, from);                              // 6
         return;
       }
 
       // Saludos / palabras de menú → mostrar el menú de bienvenida.
-      // OJO: NO arranca el flujo de turnos (eso solo pasa con "Turnos por WhatsApp").
+      // OJO: NO arranca el flujo de turnos (eso solo pasa con "3. Turnos por WhatsApp", en el chat web).
       const resetWords = [
         'hola', 'hi', 'hello', 'buenas', 'buen dia', 'buen día', 'buenos dias', 'buenos días',
         'buenas tardes', 'buenas noches', 'reservar', 'reserva', 'turno', 'turnos',
@@ -905,10 +903,9 @@ async function procesarMensaje(ctx, msg) {
       const replyId = msg.interactive.list_reply.id;
 
       // ── Opciones del menú de bienvenida ──
-      if (replyId === 'menu_turnos') {
-        // Única vía para arrancar el flujo de turnos por WhatsApp
-        pendingName.delete(from);
-        await _sendDaysMenu(ctx, from);
+      // "Turnos por WhatsApp": abre el chat web (menu_turnos = botón de menús viejos ya enviados)
+      if (replyId === 'menu_waweb' || replyId === 'menu_turnos') {
+        await _sendChatWeb(ctx, from);
         return;
       }
       if (replyId === 'menu_web') {
@@ -921,10 +918,6 @@ async function procesarMensaje(ctx, msg) {
       }
       if (replyId === 'menu_misturnos') {
         await _sendMisTurnos(ctx, from);
-        return;
-      }
-      if (replyId === 'menu_waweb') {
-        await _sendChatWeb(ctx, from);
         return;
       }
       // Botones viejos de 5/6 (mensajes ya enviados) con la opción apagada → menú principal
@@ -1099,7 +1092,7 @@ function saludoActual() {
 
 /**
  * Interacción inicial: saludo amigable con el nombre del club + menú de 3 opciones.
- * El flujo de turnos NO arranca acá: solo se activa al elegir "Turnos por WhatsApp".
+ * El flujo de turnos NO arranca acá: se activa con "3. Turnos por WhatsApp" (chat web con el mismo motor).
  */
 async function _sendWelcome(ctx, to) {
   const send = p => wa.sendMessage(p, ctx.creds);
@@ -1126,12 +1119,11 @@ async function _sendWelcome(ctx, to) {
     rows: [
       { id: 'menu_contacto',  title: '1. Comunicarse Cancha', description: 'Chateá directo con la cancha' },
       { id: 'menu_web',       title: '2. Turnos por la Web',  description: 'Reservá desde la web' },
-      { id: 'menu_turnos',    title: '3. Turnos por WhatsApp', description: 'Sacá tu turno acá mismo' },
+      { id: 'menu_waweb',     title: '3. Turnos por WhatsApp', description: 'Sacá tu turno en el chat' },
       { id: 'menu_misturnos', title: '4. Ver mis turnos',     description: 'Consultá tus turnos agendados' },
-      { id: 'menu_waweb',     title: '5. Turnos WhatsApp Web', description: 'Sacá tu turno en el chat de la web' },
       ...(actividadesOn(ctx) ? [
-        { id: 'menu_actividades', title: '6. Escuelas y torneos', description: 'Escuelas, profesores y torneos' },
-        { id: 'menu_mishorarios', title: '7. Mis clases/torneos', description: 'Tus horarios de escuela y torneos' },
+        { id: 'menu_actividades', title: '5. Escuelas y torneos', description: 'Escuelas, profesores y torneos' },
+        { id: 'menu_mishorarios', title: '6. Mis clases/torneos', description: 'Tus horarios de escuela y torneos' },
       ] : []),
     ],
   }));
@@ -1223,31 +1215,57 @@ async function _sendMisActividades(ctx, from) {
  * (web + WhatsApp), buscando por su número de WhatsApp y por su cuenta.
  * Muestra fecha/hora, cancha, complejo, estado y cómo cancelar cada uno.
  */
-async function _sendMisTurnos(ctx, from) {
-  const send = p => wa.sendMessage(p, ctx.creds);
+/**
+ * Próximos turnos de un teléfono EN UN COMPLEJO (única consulta: chatbot y web de turnos).
+ * Identifica igual que el chatbot: últimos 10 dígitos de bookings.telefono_cliente (formato-agnóstico)
+ * o la cuenta vinculada a ese número. Aislado por complejo (fields.complex_id).
+ */
+async function turnosProximos(from, { complexId, limite = 10 } = {}) {
   const sig = telSignificativo(from);
   const cuenta = await cuentaPorTelefono(from);
-
-  // Unifica por los últimos 10 dígitos del teléfono (formato-agnóstico) + la cuenta.
   const orConds = [];
   if (sig) orConds.push({ telefono_cliente: { [Op.like]: `%${sig}%` } });
   if (cuenta) orConds.push({ user_id: cuenta.id });
-  if (!orConds.length) orConds.push({ telefono_cliente: from });
-
-  const turnos = await Booking.findAll({
+  if (!orConds.length) return [];
+  return Booking.findAll({
     where: {
       [Op.or]:  orConds,
       estado:   { [Op.notIn]: ['cancelado', 'rechazado'] },
       fecha:    { [Op.gte]: todayAR() },   // próximos (activos)
     },
     include: [{
-      model: Field, as: 'field',
+      model: Field, as: 'field', required: true,
+      where: { complex_id: Number(complexId) },
       attributes: ['nombre', 'identificador', 'deporte', 'superficie'],
       include: [{ model: Complex, as: 'complex', attributes: ['nombre'] }],
     }],
     order: [['fecha', 'ASC'], ['hora_inicio', 'ASC']],
-    limit: 10,
+    limit: limite,
   });
+}
+
+/**
+ * Opción 4 · "Ver mis turnos".
+ *  - WhatsApp: botón "Ver mis turnos" hacia la web de turnos, identificado con ESTE número
+ *    (token firmado, el mismo del chat de turnos): muestra solo los turnos de ese número en este complejo.
+ *  - Chat web: la lista en el chat (ya está en la web).
+ */
+async function _sendMisTurnos(ctx, from) {
+  const send = p => wa.sendMessage(p, ctx.creds);
+  if (ctx.canal !== 'web') {
+    const token = require('../services/chat/webChatService').tokenAcceso(ctx.clubId, from);
+    await send({
+      recipient_type: 'individual', to: from, type: 'interactive',
+      interactive: {
+        type: 'cta_url',
+        header: { type: 'text', text: '📋 Tus turnos' },
+        body: { text: 'Consultá tus próximos turnos en la web, con este mismo número.' },
+        action: { name: 'cta_url', parameters: { display_text: 'Ver mis turnos', url: frontendUrl(`mis-turnos/${ctx.clubId}?t=${encodeURIComponent(token)}`) } },
+      },
+    });
+    return;
+  }
+  const turnos = await turnosProximos(from, { complexId: ctx.clubId });
 
   if (!turnos.length) {
     await send({
@@ -1325,7 +1343,7 @@ async function _sendWebButton(ctx, to) {
 
 /** Botón "Comunicate con la cancha": chat con el número configurado (o aviso si no hay). */
 /**
- * Opción 5 · "Sacar turnos por WhatsApp Web".
+ * Opción 3 · "Turnos por WhatsApp" (chat de turnos de la web, mismo motor).
  *  - Dentro del chat web: arranca directamente el flujo de turnos ("¿Qué día querés jugar?").
  *  - En WhatsApp: botón nativo "Abrir chat" (sin URL a la vista). Lleva un token firmado con ESTE
  *    número de WhatsApp (`to`) y el complejo: el chat se abre ya identificado, sin login ni pedir el
@@ -1341,7 +1359,7 @@ async function _sendChatWeb(ctx, to) {
     recipient_type: 'individual', to, type: 'interactive',
     interactive: {
       type: 'cta_url',
-      header: { type: 'text', text: '💬 Turnos por WhatsApp Web' },
+      header: { type: 'text', text: '💬 Turnos por WhatsApp' },
       body: { text: `Sacá tu turno en el chat de ${complex?.nombre || 'la cancha'}, con este mismo número y sin registrarte.` },
       action: { name: 'cta_url', parameters: { display_text: 'Abrir chat', url: frontendUrl(`chat-turnos/${ctx.clubId}?t=${encodeURIComponent(token)}`) } },
     },
@@ -1940,7 +1958,7 @@ async function _handleTextCancel(ctx, from, bookingId) {
   const t = await sequelize.transaction();
   try {
     const booking = await Booking.findByPk(bookingId, {
-      include: [{ model: TimeSlot, as: 'timeSlots' }],
+      include: [{ model: TimeSlot, as: 'timeSlots' }, { model: Field, as: 'field', attributes: ['complex_id'] }],
       transaction: t,
     });
 
@@ -1949,7 +1967,8 @@ async function _handleTextCancel(ctx, from, bookingId) {
     const dig = s => String(s || '').replace(/\D/g, '');
     const sigFrom = dig(from).slice(-10);
     const sigBooking = dig(booking?.telefono_cliente).slice(-10);
-    if (!booking || !sigFrom || sigBooking !== sigFrom) {
+    // Aislamiento por complejo: desde el chatbot de un club solo se cancelan turnos de ESE club
+    if (!booking || !sigFrom || sigBooking !== sigFrom || Number(booking.field?.complex_id) !== Number(ctx.clubId)) {
       await t.rollback();
       await send({
         to: from, type: 'text',
@@ -2056,6 +2075,7 @@ module.exports = {
   procesarMensaje,
   // Canal web (services/chat/webChatService): inicio del flujo y estado "esperando nombre" persistible
   _sendDaysMenu,
+  turnosProximos,
   _cuentaPorTelefono: (tel) => cuentaPorTelefono(tel),   // mismo criterio de vínculo de cuenta (últimos 10 dígitos)
   _pendiente: {
     get: (k) => pendingName.get(k) || null,

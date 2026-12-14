@@ -160,9 +160,9 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     ok(!/\u0007/.test(ent.contenido.texto), 'texto saneado (sin caracteres de control; el frontend lo muestra como texto)');
     ok(/Menú principal|opción/i.test(JSON.stringify(xss.mensajes.at(-1))), 'texto libre → el mismo menú de bienvenida del chatbot');
     const menu = xss.mensajes.filter(x => x.tipo === 'lista').at(-1);
-    ok(menu.contenido.secciones[0].opciones.some(o => o.id === 'menu_waweb' && /^5\. /.test(o.titulo)), 'el menú principal incluye "5. Turnos WhatsApp Web"');
+    ok(menu.contenido.secciones[0].opciones.some(o => o.id === 'menu_waweb' && o.titulo === '3. Turnos por WhatsApp'), 'el menú principal incluye "3. Turnos por WhatsApp"');
     const tras5 = (await call(beto, 'POST', `/sesiones/${vx.sesion.id}/mensajes`, { opcion_id: 'menu_waweb' })).data;
-    ok(opciones(tras5).every(o => o.id.startsWith('day_')), 'opción 5 dentro del chat web → arranca "¿Qué día querés jugar?"');
+    ok(opciones(tras5).every(o => o.id.startsWith('day_')), 'opción 3 dentro del chat web → arranca "¿Qué día querés jugar?"');
     ok((await call(beto, 'POST', `/sesiones/${vx.sesion.id}/cerrar`)).status === 200 && (await call(beto, 'POST', `/sesiones/${vx.sesion.id}/mensajes`, { texto: 'hola' })).status === 409, 'conversación cerrada → no admite mensajes');
 
     // ── Tiempo real (SSE): mensaje del usuario, "escribiendo…", respuesta del bot y leído ──
@@ -191,25 +191,37 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     waModulos.permisosDe = async () => ({ reservas: true });
     const telWa = `549381${sfx}9`;
     let tokenWa = '';
+    let urlTurnos = '';
     const ctxWa = { clubId: club.id, creds: { provider: 'meta' }, origen: 'test' };
     try {
       await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: 'hola' } });
       const filas = enviados.find(p => p.type === 'interactive')?.interactive?.action?.sections?.[0]?.rows || [];
-      ok(filas.map(f => f.id).join() === 'menu_contacto,menu_web,menu_turnos,menu_misturnos,menu_waweb' && filas[4].title === '5. Turnos WhatsApp Web' && filas.every(f => f.title.length <= 24),
-        `WhatsApp: menú 1–5 (${filas.map(f => f.title).join(' | ')})`);
+      ok(filas.map(f => f.id).join() === 'menu_contacto,menu_web,menu_waweb,menu_misturnos' && filas.map(f => f.title.slice(0, 2)).join('') === '1.2.3.4.'
+        && filas[2].title === '3. Turnos por WhatsApp' && !filas.some(f => /WhatsApp Web/.test(f.title)) && filas.every(f => f.title.length <= 24),
+        `WhatsApp: menú 1–4 sin saltos (${filas.map(f => f.title).join(' | ')})`);
       enviados.length = 0;
-      await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: '5' } });
+      await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: '3' } });
       const boton = enviados[0]?.interactive;
       const urlBoton = boton?.action?.parameters?.url || '';
       ok(enviados.length === 1 && boton?.type === 'cta_url' && boton.action.parameters.display_text === 'Abrir chat' && new RegExp(`chat-turnos/${club.id}\\?t=`).test(urlBoton)
-        && !/https?:\/\//.test(JSON.stringify({ h: boton.header, b: boton.body })), 'WhatsApp: "5" → botón nativo "Abrir chat" (sin URL ni "ingresá al link" en el texto)');
+        && !/https?:\/\//.test(JSON.stringify({ h: boton.header, b: boton.body })), 'WhatsApp: "3" → botón nativo "Abrir chat" del chat de turnos (sin URL en el texto)');
       tokenWa = decodeURIComponent(urlBoton.split('?t=')[1] || '');
       enviados.length = 0;
       await motor.procesarMensaje(ctxWa, { from: telWa, type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'menu_waweb' } } });
-      ok(enviados.length === 1 && enviados[0].interactive?.type === 'cta_url', 'WhatsApp: tocar la opción 5 → el mismo botón');
+      ok(enviados.length === 1 && enviados[0].interactive?.type === 'cta_url', 'WhatsApp: tocar la opción 3 → el mismo botón');
       enviados.length = 0;
-      await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: '3' } });
-      ok(enviados.some(p => p.interactive?.action?.sections?.[0]?.rows?.[0]?.id?.startsWith('day_')), 'WhatsApp: "3" sigue arrancando el flujo de turnos (sin cambios)');
+      await motor.procesarMensaje(ctxWa, { from: telWa, type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'menu_turnos' } } });
+      ok(enviados.length === 1 && enviados[0].interactive?.type === 'cta_url', 'botón "Turnos por WhatsApp" de menús viejos ya enviados → también abre el chat');
+      enviados.length = 0;
+      await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: '5' } });
+      ok(!enviados.some(p => p.interactive?.type === 'cta_url' || p.interactive?.action?.sections?.[0]?.rows?.[0]?.id?.startsWith('day_')), '"5" ya no es una opción (vuelve el menú)');
+      // ── "4. Ver mis turnos" → botón a la web de turnos, firmado con este número ──
+      enviados.length = 0;
+      await motor.procesarMensaje(ctxWa, { from: telWa, type: 'text', text: { body: '4' } });
+      const btnT = enviados[0]?.interactive;
+      urlTurnos = btnT?.action?.parameters?.url || '';
+      ok(enviados.length === 1 && btnT?.type === 'cta_url' && btnT.action.parameters.display_text === 'Ver mis turnos' && new RegExp(`mis-turnos/${club.id}\\?t=`).test(urlTurnos)
+        && !/\d{7,}/.test(urlTurnos.split('?')[0]), 'WhatsApp: "4" → botón "Ver mis turnos" a la web (sin teléfono ni ids en la ruta)');
     } finally { wa.sendMessage = origSend; waModulos.permisosDe = origPermisos; }
 
     // ── Acceso directo desde la opción 5: identificado por el número de WhatsApp, sin login ──
@@ -254,6 +266,29 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     const vencido = require('jsonwebtoken').sign({ typ: 'chatweb', club: club.id, tel: telWa }, process.env.JWT_SECRET, { expiresIn: -10 });
     ok((await conToken(vencido, 'GET', '/sesiones')).status === 401, 'token vencido → 401');
     ok((await call(null, 'GET', '/sesiones', null)).status === 401 && (await fetch(`${base}/sesiones`, { headers: { Authorization: `Bearer ${tokenWa}` } })).status === 401, 'el token del chat no sirve como login de la web');
+    // ── Web de turnos ("4. Ver mis turnos") ──
+    const tokTurnos = decodeURIComponent(urlTurnos.split('?t=')[1] || '');
+    const vt = await conToken(tokTurnos, 'GET', `/turnos?complex_id=${club.id}`);
+    ok(vt.status === 200 && vt.data.turnos.some(t => t.titular === 'Desde WhatsApp') && vt.data.turnos.every(t => t.titular === 'Desde WhatsApp'), `muestra solo los turnos del número (${vt.data?.turnos?.length} turno/s)`);
+    ok(!/telefono_cliente|user_id|5493/.test(JSON.stringify(vt.data.turnos)) && vt.data.telefono_final === telWa.slice(-4), 'sin teléfonos ni ids de usuario (solo los últimos 4 dígitos del número)');
+    // Mismo número, turno en OTRO complejo → no aparece; turno de otra persona del mismo club → no aparece
+    const otroClub = await m.Booking.create({ field_id: f2a.id, fecha: vt.data.turnos[0].fecha, hora_inicio: '08:00', hora_fin: '09:00', duracion: 60, nombre_cliente: 'Mismo numero otro club', telefono_cliente: telWa, metodo_pago: 'efectivo', tipo_pago: 'complejo', monto: 0, estado: 'confirmado' });
+    const vt2 = (await conToken(tokTurnos, 'GET', `/turnos?complex_id=${club.id}`)).data;
+    ok(!vt2.turnos.some(t => t.titular === 'Mismo numero otro club'), 'aislamiento por complejo: un turno del mismo número en otro club no aparece');
+    ok(!vt2.turnos.some(t => ['Ana Web', 'Beto Web'].includes(t.titular)), 'aislamiento por teléfono: no aparecen turnos de otros clientes del club');
+    ok((await conToken(tokTurnos, 'GET', `/turnos?complex_id=${club2.id}`)).status === 403, 'cambiar el complex_id de la URL → 403');
+    ok((await conToken(tokTurnos.slice(0, -2) + 'xx', 'GET', `/turnos?complex_id=${club.id}`)).status === 401, 'token alterado → 401');
+    ok((await call(null, 'GET', `/turnos?complex_id=${club.id}`)).status === 401, 'sin token ni login → 401');
+    const delUsuario = (await call(ana, 'GET', `/turnos?complex_id=${club.id}`)).data;
+    ok(delUsuario.turnos.length > 0 && delUsuario.turnos.every(t => /Ana/.test(t.titular)), 'usuario logueado: sus turnos por el teléfono del perfil');
+    // "cancelar #ID" desde el chatbot de OTRO club no cancela
+    const enviadosC = [];
+    const wa2 = require('../src/services/whatsappService');
+    const os = wa2.sendMessage; wa2.sendMessage = async (p) => { enviadosC.push(p); return { ok: true }; };
+    const wm = require('../src/services/whatsappModulos.service'); const op = wm.permisosDe; wm.permisosDe = async () => ({ reservas: true });
+    try { await motor.procesarMensaje({ clubId: club.id, creds: { provider: 'meta' }, origen: 'test' }, { from: telWa, type: 'text', text: { body: `cancelar #${otroClub.id}` } }); }
+    finally { wa2.sendMessage = os; wm.permisosDe = op; }
+    ok((await m.Booking.findByPk(otroClub.id)).estado === 'confirmado' && /No encontramos la reserva/.test(JSON.stringify(enviadosC)), '"cancelar #ID" de un turno de otro club → no se cancela');
     const sseT = await fetch(`${base}/sesiones/${vw.sesion.id}/eventos?chat_token=${encodeURIComponent(tokenWa)}`);
     ok(sseT.status === 200, 'SSE con el token del chat'); sseT.body?.cancel?.();
   } catch (e) {

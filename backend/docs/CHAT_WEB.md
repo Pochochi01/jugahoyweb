@@ -134,3 +134,36 @@ Antes, la opción 5 de WhatsApp respondía con un texto y una URL, y el chat ped
 - recuperación;
 - seguridad del token: otro complejo, otro número, alterado, vencido y no usable como login;
 - SSE con token.
+
+## Menú simplificado y "Ver mis turnos" en la web
+
+**Menú del chatbot:**
+
+| Opción | Qué hace |
+|---|---|
+| 1. Comunicarse con la cancha | Sin cambios |
+| 2. Turnos por la Web | Sin cambios |
+| **3. Turnos por WhatsApp** | Abre el chat de turnos (antes era la opción 5). Responde con el botón "Abrir chat" (`menu_waweb`) |
+| **4. Ver mis turnos** | Botón "Ver mis turnos" hacia la web |
+| 5 / 6 | Escuelas, profesores y torneos, si están activos |
+
+- Se eliminó el flujo de turnos dentro de WhatsApp. El chat web usa el mismo motor y el mismo flujo.
+- El botón `menu_turnos` de menús viejos que la gente todavía tiene en su chat también abre el chat.
+
+**Web de turnos `/mis-turnos/:complexId?t=<token>`:**
+
+- Usa el **mismo token** del chat: número de WhatsApp de la conversación + complejo, firmado, con vencimiento de 12 h.
+- El token se guarda y se quita de la barra de direcciones.
+- `GET /api/chat-web/turnos?complex_id=` usa la **misma consulta** que el chatbot (`turnosProximos`): `bookings.telefono_cliente` por los últimos 10 dígitos, o la cuenta vinculada a ese número. Ahora está **aislada por complejo** (`fields.complex_id`).
+
+**Seguridad:**
+
+- La URL no lleva teléfono ni IDs.
+- Si se cambia el `complex_id` de la URL → 403.
+- Token alterado o vencido → 401; sin token ni login → 401.
+- La respuesta no incluye teléfonos ni IDs de usuario. Solo muestra los últimos 4 dígitos del número y el número de reserva, que la persona necesita para "cancelar #ID".
+
+**Correcciones de aislamiento, también válidas para WhatsApp:**
+
+- "Ver mis turnos" mostraba turnos del mismo número en otros complejos.
+- "cancelar #ID" permitía cancelar un turno propio de otro complejo.

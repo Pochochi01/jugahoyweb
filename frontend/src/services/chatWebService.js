@@ -37,6 +37,8 @@ export const chatWebService = {
   /** { texto } o { opcion_id } */
   enviar: (id, body, { token } = {}) => req('POST', `/sesiones/${id}/mensajes`, { body, token }),
   cerrar: (id, { token } = {}) => req('POST', `/sesiones/${id}/cerrar`, { token }),
+  /** "Ver mis turnos": próximos turnos del número en el complejo. */
+  misTurnos: (complexId, { token } = {}) => req('GET', `/turnos?complex_id=${encodeURIComponent(complexId)}`, { token }),
   /** Eventos en vivo (EventSource no manda cabeceras: credencial por query). Devuelve la función para cerrar. */
   escuchar(id, onEvento, { token } = {}) {
     const cred = token ? `chat_token=${encodeURIComponent(token)}` : `access_token=${encodeURIComponent(localStorage.getItem('token') || '')}`;

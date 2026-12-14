@@ -265,4 +265,29 @@ async function suscribir(ident, sesionId, fn) {
   return () => adapter.bus.off(canal, fn);
 }
 
-module.exports = { telefonoWhatsapp, tokenAcceso, leerToken, iniciar, enviar, cerrar, historial, sesiones, suscribir };
+/**
+ * "4. Ver mis turnos": próximos turnos del número en el complejo (misma consulta que el chatbot:
+ * chatbotController.turnosProximos, aislada por complejo). Identidad = número de WhatsApp del token
+ * (o el teléfono del perfil si entra logueado). No devuelve teléfonos ni ids de usuario.
+ */
+async function misTurnos(ident, complexId) {
+  if (ident?.telefono && Number(complexId) !== ident.complexId) throw httpError(403, 'Este acceso es para los turnos de otro complejo.');
+  const c = await complejo(complexId);
+  let telefono = ident?.telefono || null;
+  if (!telefono && ident?.user) telefono = telefonoWhatsapp((await m.User.findByPk(ident.user.id, { attributes: ['telefono'] }))?.telefono);
+  if (!telefono) throw httpError(401, 'No pudimos identificar tu número. Abrí "Ver mis turnos" desde el WhatsApp del complejo.');
+  const { nombreCancha, labelDeporte } = require('../../utils/canchas');
+  const filas = await motor().turnosProximos(telefono, { complexId: c.id, limite: 50 });
+  return {
+    complejo: { id: c.id, nombre: c.nombre, logo_url: c.logo_url, ciudad: c.ciudad },
+    telefono_final: telefono.slice(-4),   // solo los últimos 4 dígitos, para que la persona reconozca su número
+    turnos: filas.map(b => ({
+      codigo: b.id,   // el mismo "#ID" que usa el chatbot para "cancelar #ID"
+      fecha: b.fecha, hora_inicio: String(b.hora_inicio).slice(0, 5), hora_fin: String(b.hora_fin).slice(0, 5), duracion: b.duracion,
+      cancha: nombreCancha(b.field?.identificador, b.field?.nombre), deporte: labelDeporte(b.field?.deporte || 'otro'),
+      estado: b.estado, titular: b.nombre_cliente, monto: Number(b.monto || 0), tipo_pago: b.tipo_pago,
+    })),
+  };
+}
+
+module.exports = { telefonoWhatsapp, tokenAcceso, leerToken, iniciar, enviar, cerrar, historial, sesiones, suscribir, misTurnos };
