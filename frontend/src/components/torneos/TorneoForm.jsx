@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { GENEROS, TIPO_TORNEO, errMsg, categoriasDe } from '../../utils/torneos';
+import { GENEROS, TIPO_TORNEO, errMsg, categoriasDe, generosDe } from '../../utils/torneos';
 import { CategoriasMultiSelect } from './CategoriasSelect';
 import FormatoRelampago from './FormatoRelampago';
 import FormatoZonaUnica from './FormatoZonaUnica';
@@ -28,7 +28,10 @@ const Campo = ({ label, children }) => (
  * `svc` (torneosStaff) se usa para cargar las ligas del club.
  */
 export default function TorneoForm({ initial, onSave, onCancel, bloqueado = false, svc }) {
-  const [f, setF] = useState(() => ({ ...INICIAL, ...initial, deporte: 'padel', liga_id: initial?.liga_id || '', categorias: categoriasDe(initial) }));
+  const [f, setF] = useState(() => ({ ...INICIAL, ...initial, deporte: 'padel', liga_id: initial?.liga_id || '', categorias: categoriasDe(initial), generos: initial ? generosDe(initial) : ['masculino'] }));
+  // Géneros con inscriptos: no se pueden destildar sin resolver esas inscripciones (el backend lo valida igual)
+  const generosConFixture = (initial?.categorias || []).filter(c => c.estado && c.estado !== 'pendiente').map(c => c.genero);
+  const toggleGenero = (g) => setF(x => ({ ...x, generos: x.generos.includes(g) ? x.generos.filter(y => y !== g) : [...x.generos, g] }));
   const [ligas, setLigas] = useState(null);
   useEffect(() => { svc?.ligas().then(setLigas).catch(() => setLigas([])); }, [svc]);
   // Categorías que ya tienen fixture no se pueden quitar
@@ -42,6 +45,7 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
     e.preventDefault();
     if (!f.liga_id) return setError('Elegí la liga del torneo.');
     if (!f.categorias.length) return setError('Elegí al menos una categoría.');
+    if (!f.generos?.length) return setError('Seleccioná al menos un género (Masculino, Femenino o Mixto).');
     setSaving(true); setError('');
     const { liga, ...datos } = f;   // liga (objeto) viene del backend; se envía liga_id
     if (!fmt.esRelampago(datos)) delete datos.formato_partidos;
@@ -98,11 +102,21 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
           {TIPO_TORNEO[f.tipo]?.hint}. {f.tipo === 'anual' && 'Los puntos de cada pareja salen del ranking anual de la liga y la categoría en la que juega (suma de ambos jugadores); al finalizar cada categoría se suman en esa misma liga y categoría.'}
         </p>
         <div className="grid grid-cols-2 gap-2">
-          <Campo label="Género">
-            <select className="input" value={f.genero} disabled={bloqueado} onChange={e => set('genero', e.target.value)}>
-              {Object.entries(GENEROS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-          </Campo>
+          <fieldset className="col-span-2 min-w-0">
+            <legend className="text-xs text-muted-foreground mb-1">Géneros habilitados *</legend>
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(GENEROS).map(([k, l]) => {
+                const sel = f.generos?.includes(k);
+                return (
+                  <label key={k} className={`inline-flex items-center gap-2 min-h-[44px] px-3 rounded-lg border cursor-pointer select-none ${sel ? 'border-primary bg-primary/10 text-primary' : 'border-border'}`}>
+                    <input type="checkbox" className="w-4 h-4" checked={sel} onChange={() => toggleGenero(k)} />
+                    {l}{generosConFixture.includes(k) && <span className="text-[10px] text-muted-foreground">(con fixture)</span>}
+                  </label>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-1">Cada categoría se juega en cada género elegido (ej. 5ta Masculino, 5ta Femenino, 5ta Mixto): son divisiones separadas.</p>
+          </fieldset>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <Campo label="Desde"><input type="date" className="input" value={f.fecha_inicio} disabled={bloqueado} onChange={e => set('fecha_inicio', e.target.value)} required /></Campo>

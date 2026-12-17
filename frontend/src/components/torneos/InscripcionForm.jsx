@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { UserCheck, AlertTriangle, Sparkles } from 'lucide-react';
 import HorariosEditor from './HorariosEditor';
-import { CATEGORIAS, catLabel, catNombre, categoriasDe, errMsg } from '../../utils/torneos';
+import { CATEGORIAS, GENEROS, catLabel, catNombre, categoriasDe, generosDe, errMsg } from '../../utils/torneos';
 
 const JUGADOR = { nombre: '', dni: '', whatsapp: '', email: '', categoria: '', genero: '' };
 const CAMPOS_BUSCABLES = ['nombre', 'dni', 'whatsapp', 'email'];
@@ -19,15 +19,40 @@ const CAMPOS_BUSCABLES = ['nombre', 'dni', 'whatsapp', 'email'];
  *  - Público: email y teléfono obligatorios.
  *  - El backend autocompleta lo que falte y rechaza duplicados (DNI, email, teléfono): los conflictos
  *    se muestran uno por uno.
+ *
+ * División = categoría + género: se eligen por separado y SOLO se ofrecen las combinaciones habilitadas
+ * (y abiertas) del torneo. El género de cada jugador sigue a la división (Mixto: un hombre y una mujer).
+ * El backend vuelve a validar la combinación y los géneros.
  */
+/** Géneros de los jugadores para una división. */
+const generosJugadores = (g) => (g === 'mixto' ? ['masculino', 'femenino'] : [g || 'masculino', g || 'masculino']);
 export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscribir pareja', extra, svc, categoriaInicial }) {
   const cats = categoriasDe(torneo);
-  const abiertas = (torneo.categorias || []).filter(c => !c.estado || c.estado === 'pendiente' || svc).map(c => c.categoria_id);
-  const opciones = abiertas.length ? abiertas : cats;
-  const generoFijo = torneo.genero === 'mixto' ? ['masculino', 'femenino'] : [torneo.genero, torneo.genero];
+  // Divisiones donde se puede inscribir: público → sin fixture; panel → todas las que no estén cerradas
+  const divisiones = (torneo.categorias?.length ? torneo.categorias : cats.flatMap(c => generosDe(torneo).map(g => ({ categoria_id: c, genero: g }))))
+    .map(d => ({ ...d, genero: d.genero || torneo.genero }))
+    .filter(d => (!d.estado || d.estado === 'pendiente' || svc) && !d.inscripciones_cerradas);
+  const opciones = [...new Set(divisiones.map(d => d.categoria_id))];
+  const [catIni, genIni] = String(categoriaInicial ?? '').split(':');
   const admin = Boolean(svc);
-  const [categoria, setCategoria] = useState(() => (opciones.includes(categoriaInicial) ? categoriaInicial : (opciones.length === 1 ? opciones[0] : '')));
-  const [jugadores, setJugadores] = useState(generoFijo.map(g => ({ ...JUGADOR, genero: g })));
+  const [categoria, setCategoria] = useState(() => (opciones.includes(Number(catIni)) ? Number(catIni) : (opciones.length === 1 ? opciones[0] : '')));
+  const generosCat = divisiones.filter(d => d.categoria_id === Number(categoria)).map(d => d.genero);
+  const [genero, setGenero] = useState(() => {
+    const deCat = divisiones.filter(d => d.categoria_id === Number(catIni || categoria)).map(d => d.genero);
+    return deCat.includes(genIni) ? genIni : (deCat.length === 1 ? deCat[0] : '');
+  });
+  const [jugadores, setJugadores] = useState(() => generosJugadores(genero || torneo.genero).map(g => ({ ...JUGADOR, genero: g })));
+  // Al cambiar de categoría, el género debe seguir habilitado; si hay uno solo, se elige solo
+  useEffect(() => {
+    if (generosCat.includes(genero)) return;
+    setGenero(generosCat.length === 1 ? generosCat[0] : '');
+  }, [categoria]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // El género de cada jugador sigue a la división
+  useEffect(() => {
+    if (!genero) return;
+    const gs = generosJugadores(genero);
+    setJugadores(js => js.map((j, i) => (j.genero === gs[i] ? j : { ...j, genero: gs[i] })));
+  }, [genero]);
   const [horarios, setHorarios] = useState([{ fecha: null, desde: '18:00', hasta: '23:00' }]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -42,7 +67,7 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
     const catOk = r.categoria && r.categoria >= (Number(categoria) || 1) ? r.categoria : '';
     setJugadores(js => js.map((x, k) => (k === i ? {
       ...x, nombre: r.nombre, dni: r.dni || x.dni, whatsapp: r.whatsapp || x.whatsapp, email: r.email || x.email,
-      categoria: catOk || x.categoria, genero: torneo.genero === 'mixto' && r.genero ? r.genero : x.genero,
+      categoria: catOk || x.categoria, genero: x.genero,   // el género lo define la división
     } : x)));
     setElegidos(e => ({ ...e, [i]: r }));
     setConflictos([]);
@@ -52,6 +77,7 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
     e.preventDefault();
     setError(''); setConflictos([]);
     if (!categoria) return setError('Elegí la categoría en la que juega la pareja.');
+    if (!genero || !generosCat.includes(genero)) return setError('Elegí el género (Masculino, Femenino o Mixto) habilitado para esa categoría.');
     for (const [i, j] of jugadores.entries()) {
       if (!j.nombre.trim() || !j.dni || !j.categoria) return setError(`Completá nombre, DNI y categoría del jugador ${i + 1}.`);
       if (!admin && (!j.whatsapp || !j.email)) return setError(`Jugador ${i + 1}: completá ${[!j.email && 'email', !j.whatsapp && 'teléfono'].filter(Boolean).join(' y ')} para finalizar la inscripción.`);
@@ -59,7 +85,7 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
     if (!horarios.length) return setError('Indicá al menos un horario en el que puedan jugar.');
     setSaving(true);
     try {
-      await onSubmit({ categoria_id: Number(categoria), jugadores: jugadores.map(j => ({ ...j, categoria: Number(j.categoria) })), horarios_preferidos: horarios });
+      await onSubmit({ categoria_id: Number(categoria), genero, jugadores: jugadores.map(j => ({ ...j, categoria: Number(j.categoria) })), horarios_preferidos: horarios });
     } catch (err) {
       setError(errMsg(err));
       if (Array.isArray(err?.conflictos) && err.conflictos.length > 1) setConflictos(err.conflictos.map(c => c.mensaje));
@@ -69,13 +95,28 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
   return (
     <form onSubmit={submit} className="space-y-5">
       <div className="card space-y-2">
-        <label className="block">
-          <span className="font-semibold text-sm">Categoría en la que juega la pareja *</span>
-          <select className="input mt-1" value={categoria} onChange={e => setCategoria(Number(e.target.value) || '')} disabled={opciones.length === 1}>
-            {opciones.length > 1 && <option value="">Elegí la categoría</option>}
-            {opciones.map(c => <option key={c} value={c}>{catNombre(c)}</option>)}
-          </select>
-        </label>
+        {!opciones.length && <p className="text-sm text-amber-500">No hay divisiones con la inscripción abierta.</p>}
+        <div className="grid sm:grid-cols-2 gap-3">
+          <label className="block min-w-0">
+            <span className="font-semibold text-sm">Categoría *</span>
+            <select className="input mt-1" value={categoria} onChange={e => setCategoria(Number(e.target.value) || '')} disabled={opciones.length === 1}>
+              {opciones.length > 1 && <option value="">Elegí la categoría</option>}
+              {opciones.map(c => <option key={c} value={c}>{catNombre(c)}</option>)}
+            </select>
+          </label>
+          <fieldset className="min-w-0">
+            <legend className="font-semibold text-sm">Género *</legend>
+            <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Género de la división">
+              {(categoria ? generosCat : []).map(g => (
+                <label key={g} className={`inline-flex items-center gap-2 min-h-[44px] px-3 rounded-lg border cursor-pointer ${genero === g ? 'border-primary bg-primary/10 text-primary' : 'border-border'}`}>
+                  <input type="radio" name="genero-division" className="w-4 h-4" checked={genero === g} onChange={() => setGenero(g)} /> {GENEROS[g]}
+                </label>
+              ))}
+              {!categoria && <span className="text-xs text-muted-foreground self-center">Elegí primero la categoría.</span>}
+            </div>
+          </fieldset>
+        </div>
+        {categoria && genero && <p className="text-xs text-muted-foreground">División: <strong className="text-foreground">{catNombre(categoria)} {GENEROS[genero]}</strong>{genero === 'mixto' ? ' · la pareja es un hombre y una mujer.' : ''}</p>}
         {torneo.liga?.nombre && <p className="text-xs text-muted-foreground">Liga: {torneo.liga.nombre}. Los puntos se suman en esta liga y categoría.</p>}
       </div>
       <div className="grid md:grid-cols-2 gap-4">
@@ -97,7 +138,8 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
               input={(p) => <input className="input" inputMode="tel" placeholder={`WhatsApp (ej. 5493811234567)${admin ? '' : ' *'}`} value={j.whatsapp} onChange={e => setJ(i, 'whatsapp', e.target.value)} {...p} />} />
             <CampoSugerido svc={svc} torneo={torneo} genero={j.genero} campo="email" onElegir={r => elegir(i, r)} valor={j.email}
               input={(p) => <input className="input" type="email" placeholder={admin ? 'Email' : 'Email *'} value={j.email} onChange={e => setJ(i, 'email', e.target.value)} {...p} />} />
-            <select className="input" value={j.genero} disabled={torneo.genero !== 'mixto'} onChange={e => setJ(i, 'genero', e.target.value)}>
+            <select className="input" value={j.genero} disabled={genero !== 'mixto'} aria-label={`Género del jugador ${i + 1}`}
+              onChange={e => { const g = e.target.value; setJugadores(js => js.map((x, k) => ({ ...x, genero: k === i ? g : (g === 'masculino' ? 'femenino' : 'masculino') }))); }}>
               <option value="masculino">Masculino</option>
               <option value="femenino">Femenino</option>
             </select>
@@ -153,7 +195,7 @@ function CampoSugerido({ svc, torneo, genero, campo, valor, onElegir, input }) {
     return () => clearTimeout(t);
   }, [svc, torneo.id, valor, campo]);
   if (!svc) return input({});
-  const visibles = (lista || []).filter(r => !r.genero || torneo.genero === 'mixto' || r.genero === genero);
+  const visibles = (lista || []).filter(r => !r.genero || !genero || r.genero === genero);
   return (
     <div className="relative">
       {input({

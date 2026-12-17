@@ -14,14 +14,15 @@ const { DEPORTES } = require('../models/Escuela');
 const svc = require('../services/torneos/torneoService');
 const fx  = require('../services/torneos/fixtureService');
 const fmt = require('../services/torneos/formatoPartido');
+const dv  = require('../services/torneos/divisiones');
 
-const send = (res, err) => res.status(err.status || 500).json({ message: err.message, ...(err.inconsistencias && { inconsistencias: err.inconsistencias }), ...(err.codigo && { codigo: err.codigo }) });
+const send = (res, err) => res.status(err.status || 500).json({ message: err.message, ...(err.inconsistencias && { inconsistencias: err.inconsistencias }), ...(err.conflictos && { conflictos: err.conflictos }), ...(err.codigo && { codigo: err.codigo }) });
 
 const CAMPO_LABEL = {
   deporte: 'deporte', genero: 'género', fecha_inicio: 'fecha de inicio', fecha_fin: 'fecha de fin', duracion_partido: 'duración del partido',
   tipo: 'tipo de torneo', formato: 'modalidad', tercer_set: '3er set', parejas_por_zona: 'parejas por zona', clasifican_por_zona: 'clasificados por zona',
 };
-const CAMPOS = ['nombre', 'deporte', 'descripcion', 'categoria', 'genero', 'fecha_inicio', 'fecha_fin', 'cupo_parejas', 'tipo', 'tercer_set', 'formato', 'formato_partidos',
+const CAMPOS = ['nombre', 'deporte', 'descripcion', 'categoria', 'genero', 'generos', 'fecha_inicio', 'fecha_fin', 'cupo_parejas', 'tipo', 'tercer_set', 'formato', 'formato_partidos',
   'precio_inscripcion', 'parejas_por_zona', 'clasifican_por_zona', 'duracion_partido', 'descanso_minimo'];
 
 // Transiciones de estado que el organizador puede pedir a mano
@@ -42,7 +43,12 @@ function validarTorneo(body, actual = {}) {
   const err = (m) => Object.assign(new Error(m), { status: 400 });
   if (!v.nombre || String(v.nombre).trim().length < 3) throw err('Nombre requerido.');
   if (v.deporte != null && !DEPORTES.includes(v.deporte)) throw err('Deporte inválido.');
-  if (!['masculino', 'femenino', 'mixto'].includes(v.genero)) throw err('Género inválido.');
+  // Géneros habilitados (uno o varios). Clientes viejos mandan solo `genero` → [genero].
+  if (d.generos !== undefined || d.genero !== undefined || !actual.id) {
+    d.generos = dv.normalizarGeneros(d.generos !== undefined ? d.generos : [d.genero ?? actual.genero]);
+    // genero = principal (compatibilidad: listados, tickets, avisos); se conserva si sigue habilitado
+    d.genero = d.generos.includes(actual.genero) ? actual.genero : d.generos[0];
+  }
   if (!v.fecha_inicio || !v.fecha_fin || v.fecha_fin < v.fecha_inicio) throw err('Fechas inválidas.');
   if (Number(v.cupo_parejas) < 2) throw err('El cupo mínimo es 2 parejas.');
   if (Number(v.precio_inscripcion) < 0) throw err('Precio inválido.');
@@ -84,30 +90,45 @@ async function conCategorias(torneos) {
   const lista = Array.isArray(torneos) ? torneos : [torneos];
   const ids = lista.map(t => t.id);
   const [cats, ligas] = await Promise.all([
-    TorneoCategoria.findAll({ where: { torneo_id: ids }, order: [['categoria_id', 'DESC']], raw: true }),
+    TorneoCategoria.findAll({ where: { torneo_id: ids }, order: [['categoria_id', 'DESC'], ['genero', 'ASC']], raw: true }),
     TorneoLiga.findAll({ where: { id: [...new Set(lista.map(t => t.liga_id))] }, attributes: ['id', 'nombre', 'estado'], raw: true }),
   ]);
   const out = lista.map(t => ({
     ...(t.toJSON ? t.toJSON() : t),
     liga: ligas.find(l => l.id === t.liga_id) || null,
-    categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({ categoria_id: c.categoria_id, nombre: rk.nombreCat(c.categoria_id), estado: c.estado, puntos_asignados: !!c.puntos_asignados })),
+    generos: dv.generosDe(t),
+    // Divisiones (categoría × género); `clave` = "5:femenino" (la usan las pantallas y la API)
+    categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({
+      clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDivision(c.categoria_id, c.genero), categoria_nombre: rk.nombreCat(c.categoria_id),
+      estado: c.estado, puntos_asignados: !!c.puntos_asignados, inscripciones_cerradas: !!c.inscripciones_cerradas,
+    })),
   }));
   return Array.isArray(torneos) ? out : out[0];
 }
 
-/** Reemplaza las categorías del torneo (solo si ninguna armó fixture; no se quita una con parejas). */
-async function guardarCategorias(torneo, categorias, transaction) {
+/**
+ * Sincroniza las DIVISIONES del torneo (categorías × géneros habilitados).
+ *  - Se agregan las combinaciones nuevas (pendientes).
+ *  - Una división que deja de estar habilitada solo se quita si no tiene parejas ni fixture. Si tiene,
+ *    NO se toca nada (no se borran ni mueven inscripciones): 409 con el detalle para que el
+ *    administrador lo resuelva (dar de baja o pasar esas parejas) o vuelva a habilitarla.
+ */
+async function guardarDivisiones(torneo, categorias, generos, transaction) {
   const actuales = await TorneoCategoria.findAll({ where: { torneo_id: torneo.id }, transaction });
-  const quitar = actuales.filter(c => !categorias.includes(c.categoria_id));
-  const agregar = categorias.filter(n => !actuales.some(c => c.categoria_id === n));
-  if (!quitar.length && !agregar.length) return;
-  if (actuales.some(c => c.estado !== 'pendiente') && quitar.length) throw Object.assign(new Error('No se pueden quitar categorías con el fixture armado.'), { status: 409 });
+  const deseadas = categorias.flatMap(c => generos.map(g => dv.clave(c, g)));
+  const quitar = actuales.filter(c => !deseadas.includes(dv.claveDe(c)));
+  const agregar = deseadas.filter(k => !actuales.some(c => dv.claveDe(c) === k)).map(dv.parseClave);
+  const conflictos = [];
   for (const c of quitar) {
-    const n = await TorneoPareja.count({ where: { torneo_id: torneo.id, categoria_id: c.categoria_id }, transaction });
-    if (n) throw Object.assign(new Error(`La categoría ${rk.nombreCat(c.categoria_id)} tiene ${n} pareja(s) inscripta(s): no se puede quitar.`), { status: 409 });
-    await c.destroy({ transaction });
+    const n = await TorneoPareja.count({ where: { torneo_id: torneo.id, ...dv.div(c) }, transaction });
+    if (n) conflictos.push(`${dv.nombreDivision(c.categoria_id, c.genero)} tiene ${n} pareja(s) inscripta(s)`);
+    else if (c.estado !== 'pendiente') conflictos.push(`${dv.nombreDivision(c.categoria_id, c.genero)} ya armó su fixture`);
   }
-  if (agregar.length) await TorneoCategoria.bulkCreate(agregar.map(n => ({ torneo_id: torneo.id, categoria_id: n, estado: 'pendiente' })), { transaction });
+  if (conflictos.length) {
+    throw Object.assign(new Error(`No se puede deshabilitar: ${conflictos.join('; ')}. Dá de baja o pasá esas inscripciones a otra división, o mantené la división habilitada.`), { status: 409, conflictos });
+  }
+  for (const c of quitar) await c.destroy({ transaction });
+  if (agregar.length) await TorneoCategoria.bulkCreate(agregar.map(d => ({ torneo_id: torneo.id, categoria_id: d.categoria_id, genero: d.genero, estado: 'pendiente' })), { transaction });
   // categoria = principal (compatibilidad: mensajes, listados viejos)
   await torneo.update({ categoria: Math.max(...categorias) }, { transaction });
 }
@@ -155,10 +176,10 @@ async function create(req, res) {
     const { liga, categorias } = await validarLigaYCategorias(req.clubId, req.body);
     const torneo = await sequelize.transaction(async (t) => {
       const nuevo = await Torneo.create({ ...data, categoria: Math.max(...categorias), liga_id: liga.id, id_tenant: req.clubId, estado: 'borrador' }, { transaction: t });
-      await guardarCategorias(nuevo, categorias, t);
+      await guardarDivisiones(nuevo, categorias, dv.generosDe(nuevo), t);
       return nuevo;
     });
-    console.log(`[torneos] torneo ${torneo.id} creado · liga "${liga.nombre}" · categorías ${categorias.map(rk.nombreCat).join(', ')}`);
+    console.log(`[torneos] torneo ${torneo.id} creado · liga "${liga.nombre}" · categorías ${categorias.map(rk.nombreCat).join(', ')} · géneros ${dv.generosDe(torneo).join(', ')}`);
     res.status(201).json(await conCategorias(torneo));
   } catch (err) { send(res, err); }
 }
@@ -179,7 +200,7 @@ async function update(req, res) {
     if (!['borrador', 'inscripcion'].includes(t.estado)) {
       const cambia = (k) => data[k] !== undefined && String(data[k]) !== String(t[k] ?? '');
       if (liga && liga.id !== t.liga_id) return res.status(409).json({ message: 'No se puede cambiar la liga con el fixture armado.' });
-      for (const k of ['deporte', 'genero', 'fecha_inicio', 'fecha_fin', 'duracion_partido']) {
+      for (const k of ['deporte', 'fecha_inicio', 'fecha_fin', 'duracion_partido']) {
         if (cambia(k)) return res.status(409).json({ message: `No se puede cambiar "${CAMPO_LABEL[k] || k}" con el fixture armado.` });
       }
       if (cambia('tipo')) {
@@ -214,7 +235,11 @@ async function update(req, res) {
     delete data.categoria;   // se deriva de las categorías del torneo
     await sequelize.transaction(async (tx) => {
       await t.update({ ...data, ...(liga && { liga_id: liga.id }) }, { transaction: tx });
-      if (categorias) await guardarCategorias(t, categorias, tx);
+      // Divisiones = categorías × géneros (cambia si cambió cualquiera de las dos)
+      if (categorias || data.generos) {
+        const cats = categorias || [...new Set((await TorneoCategoria.findAll({ where: { torneo_id: t.id }, attributes: ['categoria_id'], transaction: tx })).map(c => c.categoria_id))];
+        await guardarDivisiones(t, cats, dv.generosDe(t), tx);
+      }
     });
     res.json({ ...(await conCategorias(t)), ...(aviso && { aviso }) });
   } catch (err) { send(res, err); }

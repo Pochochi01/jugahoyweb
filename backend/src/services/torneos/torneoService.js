@@ -35,6 +35,7 @@ const { validarLlave } = brackets;
 const { validateResult } = require('./resultValidation');
 const fmt = require('./formatoPartido');
 const inscr = require('./inscripcionesService');
+const dv = require('./divisiones');
 const { frontendUrl } = require('../../config/urls');
 
 const PAREJAS_ACTIVAS = { [Op.in]: ['pendiente', 'pagado'] };
@@ -65,25 +66,34 @@ async function cargarPartido(id, transaction) {
 const canchaLabel = (field) => field ? `${field.nombre}${field.identificador ? ` (${field.identificador})` : ''}` : null;
 
 // ── Categorías del torneo ─────────────────────────────────────
-/** Categorías del torneo (8va → 1ra). */
-function categoriasDe(torneo, transaction) {
-  return TorneoCategoria.findAll({ where: { torneo_id: torneo.id }, order: [['categoria_id', 'DESC']], transaction });
+/** Divisiones del torneo (categoría × género), 8va → 1ra y, dentro de cada una, masculino / femenino / mixto. */
+async function categoriasDe(torneo, transaction) {
+  const filas = await TorneoCategoria.findAll({ where: { torneo_id: torneo.id }, order: [['categoria_id', 'DESC'], ['genero', 'ASC']], transaction });
+  return filas.sort((a, b) => (b.categoria_id - a.categoria_id) || (dv.GENEROS.indexOf(a.genero) - dv.GENEROS.indexOf(b.genero)));
 }
 
 /**
- * Categoría sobre la que se opera: la pedida (debe ser del torneo) o, si el torneo
- * tiene una sola, esa. Con varias categorías es obligatorio indicarla.
+ * División sobre la que se opera. `categoriaId` admite la clave "5:femenino", la categoría sola (5, si
+ * tiene una sola división) o un objeto { categoria_id, genero } (partido, zona, pareja). Si el torneo
+ * tiene una sola división, es esa. Una combinación no habilitada → 400 con mensaje claro.
  */
 async function resolverCategoria(torneo, categoriaId, transaction) {
   const cats = await categoriasDe(torneo, transaction);
   if (!cats.length) throw httpError(409, 'El torneo no tiene categorías asignadas.');
-  if (categoriaId == null || categoriaId === '') {
+  const pedido = dv.parseClave(categoriaId);
+  if (!pedido) {
     if (cats.length === 1) return cats[0];
-    throw httpError(400, `Indicá la categoría: el torneo juega ${cats.map(c => rk.nombreCat(c.categoria_id)).join(', ')}.`);
+    throw httpError(400, `Indicá la categoría y el género: el torneo juega ${cats.map(c => dv.nombreDivision(c.categoria_id, c.genero)).join(', ')}.`);
   }
-  const tc = cats.find(c => c.categoria_id === Number(categoriaId));
-  if (!tc) throw httpError(400, `El torneo no juega la categoría ${rk.nombreCat(Number(categoriaId))}.`);
-  return tc;
+  const deCat = cats.filter(c => c.categoria_id === pedido.categoria_id);
+  if (!deCat.length) throw httpError(400, `El torneo no juega la categoría ${rk.nombreCat(pedido.categoria_id)}.`);
+  if (pedido.genero) {
+    const tc = deCat.find(c => c.genero === pedido.genero);
+    if (!tc) throw httpError(400, `El torneo no habilita ${dv.nombreDivision(pedido.categoria_id, pedido.genero)} (habilitado: ${deCat.map(c => dv.nombreDivision(c.categoria_id, c.genero)).join(', ')}).`);
+    return tc;
+  }
+  if (deCat.length === 1) return deCat[0];
+  throw httpError(400, `Indicá el género de ${rk.nombreCat(pedido.categoria_id)}: ${deCat.map(c => dv.GENERO_LABEL[c.genero]).join(', ')}.`);
 }
 
 /** Estado global del torneo según sus categorías (no toca borrador/inscripción/cancelado salvo al empezar). */
@@ -99,11 +109,6 @@ async function sincronizarEstado(torneo, transaction) {
 }
 
 // ── Inscripción ───────────────────────────────────────────────
-const GENERO_OK = {
-  masculino: (g) => g.every(x => x === 'masculino'),
-  femenino:  (g) => g.every(x => x === 'femenino'),
-  mixto:     (g) => g.includes('masculino') && g.includes('femenino'),
-};
 
 /**
  * Inscribe una pareja.
@@ -122,9 +127,9 @@ async function inscribirPareja(torneo, data, opts = {}) {
 
   const jugadores = Array.isArray(data.jugadores) ? data.jugadores : [];
   if (jugadores.length !== 2) throw httpError(400, 'Una pareja son exactamente 2 jugadores.');
-  // Categoría del torneo en la que juega la pareja (obligatoria si el torneo tiene varias)
-  const tc = await resolverCategoria(torneo, data.categoria_id);
-  if (tc.estado !== 'pendiente' && !opts.porOrganizador) throw httpError(409, `La categoría ${rk.nombreCat(tc.categoria_id)} ya armó su fixture.`);
+  // División (categoría + género) en la que juega la pareja: debe estar habilitada en el torneo
+  const tc = await resolverCategoria(torneo, data.genero ? dv.clave(data.categoria_id, data.genero) : data.categoria_id);
+  if (tc.estado !== 'pendiente' && !opts.porOrganizador) throw httpError(409, `${dv.nombreDivision(tc.categoria_id, tc.genero)} ya armó su fixture.`);
   const catTorneo = tc.categoria_id;
   inscr.asegurarAbiertas(tc);
 
@@ -152,11 +157,8 @@ async function inscribirPareja(torneo, data, opts = {}) {
     return { nombre, dni, whatsapp: whatsapp || null, categoria, genero: j.genero, email: email || null };
   });
   if (limpios[0].dni === limpios[1].dni) throw httpError(400, 'Los dos jugadores no pueden tener el mismo DNI.');
-  if (!GENERO_OK[torneo.genero](limpios.map(j => j.genero))) {
-    throw httpError(400, torneo.genero === 'mixto'
-      ? 'En un torneo mixto la pareja debe ser un hombre y una mujer.'
-      : `Este torneo es ${torneo.genero}.`);
-  }
+  // Género de los jugadores (dato de cada jugador) compatible con la división elegida
+  if (!dv.generoParejaOk(tc.genero, limpios.map(j => j.genero))) throw httpError(400, dv.mensajeGenero(tc.genero));
 
   const horarios = fx.validarFranjas(data.horarios_preferidos, {
     fechaInicio: torneo.fecha_inicio, fechaFin: torneo.fecha_fin, requerida: true,
@@ -178,6 +180,7 @@ async function inscribirPareja(torneo, data, opts = {}) {
     const p = await TorneoPareja.create({
       torneo_id: torneo.id,
       categoria_id: catTorneo,
+      genero: tc.genero,
       horarios_preferidos: horarios,
       estado_pago: gratis ? 'pagado' : 'pendiente',
       metodo_pago: gratis ? 'sin_cargo' : (opts.metodoPago || null),
@@ -189,7 +192,7 @@ async function inscribirPareja(torneo, data, opts = {}) {
     for (const j of limpios) registros.push(await rk.upsertJugador(torneo.id_tenant, j, t));
     await TorneoJugador.bulkCreate(limpios.map((j, i) => ({ ...j, pareja_id: p.id, jugador_id: registros[i].id })), { transaction: t });
     await inscr.auditar(torneo, {
-      categoria_id: catTorneo, pareja_id: p.id, accion: 'inscripcion_creada',
+      categoria_id: catTorneo, genero: tc.genero, pareja_id: p.id, accion: 'inscripcion_creada',
       detalle: { origen: opts.porOrganizador ? 'panel' : 'publico', jugadores: limpios.map(j => ({ nombre: j.nombre, dni: j.dni })), autocompletados },
       usuario: opts.usuario || (opts.userId ? { id: opts.userId } : {}),
     }, t);
@@ -404,15 +407,15 @@ async function prepararSiembra(torneo, { categoria_id, incluirPendientes = false
   if (!['pendiente', 'zonas'].includes(tc.estado)) {
     throw httpError(409, `Las zonas de ${rk.nombreCat(cat)} sólo se pueden (re)armar antes de la fase de llaves.`);
   }
-  const jugados = await TorneoPartido.count({ where: { torneo_id: torneo.id, categoria_id: cat, estado: ['jugado', 'walkover'], es_bye: false } });
+  const jugados = await TorneoPartido.count({ where: { torneo_id: torneo.id, ...dv.div(tc), estado: ['jugado', 'walkover'], es_bye: false } });
   if (jugados > 0) throw httpError(409, 'Ya hay resultados cargados: no se pueden rearmar las zonas.');
 
   const parejas = await TorneoPareja.findAll({
-    where: { torneo_id: torneo.id, categoria_id: cat, estado_pago: incluirPendientes ? PAREJAS_ACTIVAS : 'pagado' },
+    where: { torneo_id: torneo.id, ...dv.div(tc), estado_pago: incluirPendientes ? PAREJAS_ACTIVAS : 'pagado' },
     include: [{ model: TorneoJugador, as: 'jugadores' }],
     order: [['id', 'ASC']],
   });
-  if (parejas.length < 2) throw httpError(409, `${rk.nombreCat(cat)}: se necesitan al menos 2 parejas ${incluirPendientes ? 'inscriptas' : 'pagadas'}.`);
+  if (parejas.length < 2) throw httpError(409, `${dv.nombreDivision(cat, tc.genero)}: se necesitan al menos 2 parejas ${incluirPendientes ? 'inscriptas' : 'pagadas'}.`);
   if (fmt.esZonaUnica(torneo) && parejas.length < 3) throw httpError(409, `${rk.nombreCat(cat)}: la Zona Única necesita al menos 3 parejas ${incluirPendientes ? 'inscriptas' : 'pagadas'} (los 2 primeros juegan la final).`);
 
   // Inscripciones inteligentes: duplicados (DNI, email, teléfono, jugador), parejas completas y datos obligatorios
@@ -428,8 +431,8 @@ async function prepararSiembra(torneo, { categoria_id, incluirPendientes = false
   }
 
   // Puntos (ranking de la liga + categoría + año, en todos los tipos de torneo) y desempates
-  const puntosPorDni = await puntosRanking(torneo, cat);
-  const combinacion = { liga_id: torneo.liga_id, categoria_id: cat, genero: torneo.genero, temporada: temporadaDe(torneo) };
+  const puntosPorDni = await puntosRanking(torneo, cat, tc.genero);
+  const combinacion = { liga_id: torneo.liga_id, categoria_id: cat, genero: tc.genero, temporada: temporadaDe(torneo) };
   const stats = await require('./rankingAnualService').statsPorJugador(torneo.id_tenant, combinacion, parejas.flatMap(p => p.jugadores.map(j => j.jugador_id)).filter(Boolean));
   const suma = (p, f) => p.jugadores.reduce((acc, j) => acc + f(j), 0);
   const st = (j, k) => stats.get(j.jugador_id)?.[k] || 0;
@@ -481,10 +484,10 @@ async function validarOrdenZona(partido, fecha, hora) {
 }
 
 async function previsualizarZonas(torneo, opts = {}) {
-  const { cat, zonas, firma, parejas } = await prepararSiembra(torneo, opts);
+  const { tc, cat, zonas, firma, parejas } = await prepararSiembra(torneo, opts);
   return {
-    categoria_id: cat, metodo: 'ranking_anual_snake', firma,
-    ranking: { liga_id: torneo.liga_id, categoria_id: cat, genero: torneo.genero, temporada: temporadaDe(torneo) }, cantidad_zonas: zonas.length, parejas: parejas.length,
+    categoria_id: cat, genero: tc.genero, division: dv.claveDe(tc), metodo: 'ranking_anual_snake', firma,
+    ranking: { liga_id: torneo.liga_id, categoria_id: cat, genero: tc.genero, temporada: temporadaDe(torneo) }, cantidad_zonas: zonas.length, parejas: parejas.length,
     modalidad: fmt.nombreFormato(torneo.formato),
     // Todos contra todos: zonas de 5 llevan sorteo + partido compensatorio; zonas de 3 = caso límite (6, 7 u 11 parejas)
     ...(fmt.esTodosContraTodos(torneo) && {
@@ -513,14 +516,14 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
   const slots = await slotsDisponibles(torneo);
   const porId = new Map(parejas.map(p => [p.id, p]));
   // Horarios ya tomados por las OTRAS categorías del torneo (canchas compartidas)
-  const deOtras = await estadoAgenda(torneo, slots, { categoria_id: { [Op.ne]: cat } });
+  const deOtras = await estadoAgenda(torneo, slots, { [Op.not]: dv.div(tc) });   // otras divisiones
 
   const sinProgramar = await conTransaccion(async (t) => {
-    const zonasViejas = (await TorneoZona.findAll({ where: { torneo_id: torneo.id, categoria_id: cat }, attributes: ['id'], transaction: t })).map(z => z.id);
-    await borrarPartidos({ torneo_id: torneo.id, categoria_id: cat }, t);
+    const zonasViejas = (await TorneoZona.findAll({ where: { torneo_id: torneo.id, ...dv.div(tc) }, attributes: ['id'], transaction: t })).map(z => z.id);
+    await borrarPartidos({ torneo_id: torneo.id, ...dv.div(tc) }, t);
     if (zonasViejas.length) await TorneoTablaPosicion.destroy({ where: { zona_id: zonasViejas }, transaction: t });
-    await TorneoPareja.update({ zona_id: null, numero_zona: null }, { where: { torneo_id: torneo.id, categoria_id: cat }, transaction: t });
-    await TorneoZona.destroy({ where: { torneo_id: torneo.id, categoria_id: cat }, transaction: t });
+    await TorneoPareja.update({ zona_id: null, numero_zona: null }, { where: { torneo_id: torneo.id, ...dv.div(tc) }, transaction: t });
+    await TorneoZona.destroy({ where: { torneo_id: torneo.id, ...dv.div(tc) }, transaction: t });
 
     // Cruces por zona: 4 parejas → formato 1v3 / 2v4 / G1vP2 / G2vP1 (APA); resto → todos contra todos.
     // Relámpago todos contra todos: siempre todos contra todos (zonas de 5 equilibradas).
@@ -528,7 +531,7 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
     const sorteos = [];
     const cruces = [];
     for (const [i, grupo] of grupos.entries()) {
-      const zona = await TorneoZona.create({ torneo_id: torneo.id, categoria_id: cat, nombre: fx.nombreZona(i) }, { transaction: t });
+      const zona = await TorneoZona.create({ torneo_id: torneo.id, ...dv.div(tc), nombre: fx.nombreZona(i) }, { transaction: t });
       for (const p of grupo) {
         await TorneoPareja.update({ zona_id: zona.id, numero_zona: p.numero_zona, puntos_totales: p.puntos_totales, siembra: p.siembra },
           { where: { id: p.id }, transaction: t });
@@ -594,7 +597,7 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
       const a = asignacion.get(c.key);
       if (!a) pendientes++;
       const creado = await TorneoPartido.create({
-        torneo_id: torneo.id, categoria_id: cat, zona_id: c.zona_id, ronda: 'zona', orden: c.orden,
+        torneo_id: torneo.id, ...dv.div(tc), zona_id: c.zona_id, ronda: 'zona', orden: c.orden,
         pareja1_id: c.pareja1_id, pareja2_id: c.pareja2_id,
         siguiente_partido_id: c.ganador ? idPorKey.get(c.ganador.key) : null,
         siguiente_slot: c.ganador?.slot ?? null,
@@ -611,16 +614,16 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
     await tc.update({ estado: 'zonas' }, { transaction: t });
     await sincronizarEstado(torneo, t);
     // Auditoría + bloqueo automático de inscripciones de la categoría
-    await inscr.auditar(torneo, { categoria_id: cat, accion: 'zonas_generadas', detalle: { zonas: siembra.length, parejas: parejas.length, modalidad: torneo.formato, ...(sorteos.length && { sorteos }) }, usuario }, t);
+    await inscr.auditar(torneo, { ...dv.div(tc), accion: 'zonas_generadas', detalle: { zonas: siembra.length, parejas: parejas.length, modalidad: torneo.formato, ...(sorteos.length && { sorteos }) }, usuario }, t);
     await inscr.cerrar(torneo, tc, usuario, t);
-    const zonas = await TorneoZona.findAll({ where: { torneo_id: torneo.id, categoria_id: cat }, transaction: t });
+    const zonas = await TorneoZona.findAll({ where: { torneo_id: torneo.id, ...dv.div(tc) }, transaction: t });
     for (const z of zonas) await recalcularTablaZona(z.id, t);
     // Auditoría del armado (en la misma transacción)
     await TorneoZonaHistorial.create({
       torneo_id: torneo.id, categoria_id: cat, metodo: 'ranking_anual_snake', zonas: siembra.length, parejas: parejas.length,
       // Ranking usado y puntos de cada pareja (y de sus jugadores) al momento del armado
       reparto: {
-        ranking: { liga_id: torneo.liga_id, categoria_id: cat, genero: torneo.genero, temporada: temporadaDe(torneo) },
+        ranking: { liga_id: torneo.liga_id, categoria_id: cat, genero: tc.genero, temporada: temporadaDe(torneo) },
         zonas: siembra.map(z => ({ zona: z.zona, parejas: z.parejas.map(p => ({ id: p.id, nombre: p.nombre, siembra: p.siembra, puntos: p.puntos_totales, jugadores: p.jugadores })) })),
       },
       usuario_id: usuario?.id || null, usuario: usuario?.nombre || null,
@@ -631,7 +634,7 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
 
   if (notificar) await notificarProximos(torneo, { parejaIds: parejas.map(p => p.id) });
   return {
-    categoria_id: cat,
+    categoria_id: cat, genero: tc.genero, division: dv.claveDe(tc),
     tipo: torneo.tipo,
     zonas: grupos.length,
     parejas: parejas.length,
@@ -646,8 +649,8 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
 const temporadaDe = (torneo) => Number(String(torneo.fecha_inicio).slice(0, 4));
 
 /** Puntos de ranking por DNI para la liga + categoría + género + temporada del torneo. */
-function puntosRanking(torneo, categoriaId = torneo.categoria) {
-  return rk.puntosPorDni(torneo.id_tenant, { liga_id: torneo.liga_id, categoria_id: Number(categoriaId), genero: torneo.genero, temporada: temporadaDe(torneo) });
+function puntosRanking(torneo, categoriaId = torneo.categoria, genero = torneo.genero) {
+  return rk.puntosPorDni(torneo.id_tenant, { liga_id: torneo.liga_id, categoria_id: Number(categoriaId), genero: genero || torneo.genero, temporada: temporadaDe(torneo) });
 }
 
 /**
@@ -665,7 +668,7 @@ async function asignarPuntosAnuales(torneo, tc, transaction) {
   await tc.update({ puntos_asignados: true }, { transaction });
   const pendientes = await TorneoCategoria.count({ where: { torneo_id: torneo.id, puntos_asignados: false }, transaction });
   if (!pendientes) await torneo.update({ puntos_asignados: true }, { transaction });
-  console.log(`[torneos] puntos anuales asignados · torneo ${torneo.id} · ${rk.nombreCat(tc.categoria_id)} · liga ${torneo.liga_id} · ${r.aplicados} jugador(es)${r.ya_procesado ? ' (ya procesado: sin cambios)' : ''}`);
+  console.log(`[torneos] puntos anuales asignados · torneo ${torneo.id} · ${dv.nombreDivision(tc.categoria_id, tc.genero)} · liga ${torneo.liga_id} · ${r.aplicados} jugador(es)${r.ya_procesado ? ' (ya procesado: sin cambios)' : ''}`);
 }
 
 // ── Tablas ────────────────────────────────────────────────────
@@ -697,9 +700,10 @@ async function recalcularTablaZona(zonaId, transaction) {
 }
 
 /** Tablas de todas las zonas (leídas de la tabla persistida). */
-async function tablasDeZonas(torneo, publico = false, categoriaId = null) {
+/** @param {{categoria_id, genero}|null} d  división (null = todas) */
+async function tablasDeZonas(torneo, publico = false, d = null) {
   const zonas = await TorneoZona.findAll({
-    where: { torneo_id: torneo.id, ...(categoriaId && { categoria_id: Number(categoriaId) }) },
+    where: { torneo_id: torneo.id, ...(d && dv.div(d)) },
     include: [
       incluirPareja('parejas', publico),
       { model: TorneoPartido, as: 'partidos', attributes: ['id', 'estado', 'compensatorio'] },
@@ -722,7 +726,7 @@ async function tablasDeZonas(torneo, publico = false, categoriaId = null) {
       pe: Math.max(0, r.pj - r.pg - r.pp),   // empates (Zona Única: 2 sets 1-1)
     }));
     return {
-      zona_id: z.id, categoria_id: z.categoria_id, nombre: z.nombre, tabla,
+      zona_id: z.id, categoria_id: z.categoria_id, genero: z.genero, nombre: z.nombre, tabla,
       pareja_sorteada_id: z.pareja_sorteada_id || null,
       // Zona Única: tabla por sets (1 punto por set), clasifican 1° y 2° a la final, sorteo manual
       ...(fmt.esZonaUnica(torneo) && { tabla_sets: true, clasifican: 2, desempate: z.desempate || null }),
@@ -741,17 +745,17 @@ async function tablasDeZonas(torneo, publico = false, categoriaId = null) {
  * Tres consultas en total (inscriptos, tablas de zona, partidos de llave): sin N+1.
  */
 async function rankingJugadores(torneo, categoriaId = null) {
-  const cat = categoriaId ? (await resolverCategoria(torneo, categoriaId)).categoria_id : null;
+  const d = categoriaId ? await resolverCategoria(torneo, categoriaId) : null;
   const [zonas, parejas, llave] = await Promise.all([
-    tablasDeZonas(torneo, true, cat),
+    tablasDeZonas(torneo, true, d),
     TorneoPareja.findAll({
-      where: { torneo_id: torneo.id, estado_pago: PAREJAS_ACTIVAS, ...(cat && { categoria_id: cat }) },
+      where: { torneo_id: torneo.id, estado_pago: PAREJAS_ACTIVAS, ...(d && dv.div(d)) },
       include: [{ model: TorneoJugador, as: 'jugadores', attributes: JUGADORES_PUBLICOS }, { model: TorneoZona, as: 'zona', attributes: ['nombre'] }],
       order: [['id', 'ASC']],
     }),
     // Partidos de llave jugados suman al ranking general
     TorneoPartido.findAll({
-      where: { torneo_id: torneo.id, ronda: { [Op.ne]: 'zona' }, es_bye: false, estado: ['jugado', 'walkover'], ...(cat && { categoria_id: cat }) },
+      where: { torneo_id: torneo.id, ronda: { [Op.ne]: 'zona' }, es_bye: false, estado: ['jugado', 'walkover'], ...(d && dv.div(d)) },
       include: [{ model: TorneoResultado, as: 'resultado' }],
     }),
   ]);
@@ -767,7 +771,7 @@ async function rankingJugadores(torneo, categoriaId = null) {
       const manual = j.puntos_manual !== null && j.puntos_manual !== undefined;
       filas.push({
         jugador_id: j.id, jugador: j.nombre, categoria: j.categoria, pareja: notifier.nombrePareja(p),
-        zona: p.zona?.nombre || null, categoria_id: p.categoria_id,
+        zona: p.zona?.nombre || null, categoria_id: p.categoria_id, genero: p.genero,
         pj: n(r.pj) + extra.length, pg: n(r.pg) + pgLlave, pp: n(r.pp) + (extra.length - pgLlave),
         dif_sets: n(r.dif_sets), dif_games: n(r.dif_games),
         puntos_calculados: calculados, puntos: manual ? j.puntos_manual : calculados, manual,
@@ -799,12 +803,12 @@ async function modificarPuntaje(torneo, jugadorId, { puntaje, motivo } = {}, usu
 
   const jugador = await TorneoJugador.findOne({
     where: { id: Number(jugadorId) },
-    include: [{ model: TorneoPareja, as: 'pareja', attributes: ['id', 'torneo_id', 'categoria_id', 'estado_pago'], where: { torneo_id: torneo.id } }],
+    include: [{ model: TorneoPareja, as: 'pareja', attributes: ['id', 'torneo_id', 'categoria_id', 'genero', 'estado_pago'], where: { torneo_id: torneo.id } }],
   });
   if (!jugador) throw httpError(404, 'El jugador no está inscripto en este torneo.');
   if (!['pendiente', 'pagado'].includes(jugador.pareja.estado_pago)) throw httpError(409, 'La inscripción del jugador está cancelada.');
 
-  const cat = jugador.pareja.categoria_id || null;
+  const cat = jugador.pareja.categoria_id ? { categoria_id: jugador.pareja.categoria_id, genero: jugador.pareja.genero || torneo.genero } : null;
   const antes = (await rankingJugadores(torneo, cat)).find(f => f.jugador_id === jugador.id);
   const anterior = antes?.puntos ?? 0;
   await sequelize.transaction(async (t) => {
@@ -846,7 +850,7 @@ async function definirDesempate(torneo, zonaId, orden, { usuario = {} } = {}) {
   if (!fmt.esZonaUnica(torneo)) throw httpError(400, 'El sorteo manual es de la modalidad Zona Única.');
   const zona = await TorneoZona.findOne({ where: { id: Number(zonaId), torneo_id: torneo.id }, include: [{ model: TorneoPareja, as: 'parejas', attributes: ['id'] }] });
   if (!zona) throw httpError(404, 'Zona no encontrada.');
-  const tc = await TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: zona.categoria_id } });
+  const tc = await TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: zona.categoria_id, genero: zona.genero || torneo.genero } });
   if (tc && tc.estado !== 'zonas') throw httpError(409, 'La final ya está armada: borrá la llave para cambiar el sorteo.');
   const ids = new Set(zona.parejas.map(p => p.id));
   const lista = Array.isArray(orden) ? orden.map(Number) : [];
@@ -860,8 +864,8 @@ async function definirDesempate(torneo, zonaId, orden, { usuario = {} } = {}) {
   console.log(`[torneos] torneo ${torneo.id} · zona ${zona.id}: sorteo manual ${lista.join(' > ')} · ${usuario?.nombre || '?'}`);
   let llave = null;
   const pendientes = await TorneoPartido.count({ where: { zona_id: zona.id, estado: { [Op.notIn]: ['jugado', 'walkover'] } } });
-  if (!pendientes && tc?.estado === 'zonas') llave = await generarLlave(await Torneo.findByPk(torneo.id), { categoria_id: zona.categoria_id }).catch(err => ({ error: err.message }));
-  return { ok: true, llave, tabla: (await tablasDeZonas(torneo, false, zona.categoria_id)).find(z => z.zona_id === zona.id)?.tabla || [] };
+  if (!pendientes && tc?.estado === 'zonas') llave = await generarLlave(await Torneo.findByPk(torneo.id), { categoria_id: dv.claveDe(tc) }).catch(err => ({ error: err.message }));
+  return { ok: true, llave, tabla: (await tablasDeZonas(torneo, false, tc)).find(z => z.zona_id === zona.id)?.tabla || [] };
 }
 
 async function borrarLlave(torneo, categoriaId, { usuario = {} } = {}) {
@@ -869,7 +873,7 @@ async function borrarLlave(torneo, categoriaId, { usuario = {} } = {}) {
   const cat = tc.categoria_id;
   if (!['llaves', 'finalizado'].includes(tc.estado)) throw httpError(409, `${rk.nombreCat(cat)} no tiene llave generada.`);
   if (tc.puntos_asignados) throw httpError(409, `${rk.nombreCat(cat)} ya asignó puntos al ranking anual: no se puede borrar la llave sin alterar el ranking.`);
-  const where = { torneo_id: torneo.id, categoria_id: cat, ronda: { [Op.ne]: 'zona' } };
+  const where = { torneo_id: torneo.id, ...dv.div(tc), ronda: { [Op.ne]: 'zona' } };
   const partidos = await TorneoPartido.count({ where });
   const jugados = await TorneoPartido.count({ where: { ...where, es_bye: false, estado: JUGADO } });
   await conTransaccion(async (t) => {
@@ -879,14 +883,14 @@ async function borrarLlave(torneo, categoriaId, { usuario = {} } = {}) {
     await sincronizarAgenda(torneo, t);
   });
   console.log(`[torneos] llave borrada · torneo ${torneo.id} · ${rk.nombreCat(cat)} · ${partidos} partido(s), ${jugados} con resultado · por ${usuario.nombre || usuario.id || '—'}`);
-  return { categoria_id: cat, partidos_borrados: partidos, resultados_borrados: jugados };
+  return { categoria_id: cat, genero: tc.genero, partidos_borrados: partidos, resultados_borrados: jugados };
 }
 
 async function generarLlave(torneo, { categoria_id, forzar = false, notificar = true } = {}) {
   const tc = await resolverCategoria(torneo, categoria_id);
   const cat = tc.categoria_id;
-  if (tc.estado !== 'zonas') throw httpError(409, `La llave de ${rk.nombreCat(cat)} se genera al terminar su fase de zonas.`);
-  const zonas = await tablasDeZonas(torneo, false, cat);
+  if (tc.estado !== 'zonas') throw httpError(409, `La llave de ${dv.nombreDivision(cat, tc.genero)} se genera al terminar su fase de zonas.`);
+  const zonas = await tablasDeZonas(torneo, false, tc);
   if (zonas.length === 0) throw httpError(409, 'Primero armá las zonas.');
   if (!forzar && zonas.some(z => !z.completa)) throw httpError(409, 'Faltan resultados de zona.');
 
@@ -910,32 +914,32 @@ async function generarLlave(torneo, { categoria_id, forzar = false, notificar = 
   const slots = await slotsDisponibles(torneo);
   // Ocupación: todo el torneo menos la llave vieja de esta categoría (se reescribe);
   // la llave arranca después de la fase de zonas DE ESTA categoría y no antes del inicio configurado.
-  const { agenda, usados } = await estadoAgenda(torneo, slots, { [Op.or]: [{ categoria_id: { [Op.ne]: cat } }, { ronda: 'zona' }] });
-  const { maxAbs, dias } = await estadoAgenda(torneo, slots, { categoria_id: cat, ronda: 'zona' });
+  const { agenda, usados } = await estadoAgenda(torneo, slots, { [Op.or]: [{ [Op.not]: dv.div(tc) }, { ronda: 'zona' }] });
+  const { maxAbs, dias } = await estadoAgenda(torneo, slots, { ...dv.div(tc), ronda: 'zona' });
   const inicioAbs = tc.llave_inicio_fecha && tc.llave_inicio_hora && dias.includes(tc.llave_inicio_fecha)
     ? dias.indexOf(tc.llave_inicio_fecha) * 1440 + fx.toMin(tc.llave_inicio_hora) : 0;
-  const parejas = new Map((await TorneoPareja.findAll({ where: { torneo_id: torneo.id, categoria_id: cat } })).map(p => [p.id, p]));
+  const parejas = new Map((await TorneoPareja.findAll({ where: { torneo_id: torneo.id, ...dv.div(tc) } })).map(p => [p.id, p]));
 
   // Programación ronda por ronda, siempre después de la fase de zonas
   const todos = cuadro.rondas.flatMap(r => r.partidos.map(p => ({ ...p, ronda: r.ronda })));
   const aProgramar = todos.filter(p => !p.es_bye);
   // Horarios fijados a mano en la llave de referencia: se respetan (y los de otras categorías se reservan)
   const fijados = await fijadosLlave(torneo);
-  reservarFijados(fijados, dias, usados, cat);
-  const { previos, resto } = aplicarFijados(aProgramar, fijados.get(cat), dias, usados, agenda, Number(torneo.duracion_partido) || 90);
+  reservarFijados(fijados, dias, usados, dv.claveDe(tc));
+  const { previos, resto } = aplicarFijados(aProgramar, fijados.get(dv.claveDe(tc)), dias, usados, agenda, Number(torneo.duracion_partido) || 90);
   const asignacion = fx.programar(resto, slots, parejas, {
     descanso: torneo.descanso_minimo, agenda, usados, previos, minAbs: Math.max(maxAbs + torneo.descanso_minimo, inicioAbs),
     minDe: minimosPorRonda(tc, dias),
   });
 
   await conTransaccion(async (t) => {
-    await borrarPartidos({ torneo_id: torneo.id, categoria_id: cat, ronda: { [Op.ne]: 'zona' } }, t);
+    await borrarPartidos({ torneo_id: torneo.id, ...dv.div(tc), ronda: { [Op.ne]: 'zona' } }, t);
     const idPorKey = new Map();
     // De la final hacia atrás, para conocer el id del partido siguiente
     for (const p of [...todos].reverse()) {
       const a = asignacion.get(p.key);
       const creado = await TorneoPartido.create({
-        torneo_id: torneo.id, categoria_id: cat, ronda: p.ronda, orden: p.orden,
+        torneo_id: torneo.id, ...dv.div(tc), ronda: p.ronda, orden: p.orden,
         pareja1_id: p.pareja1_id, pareja2_id: p.pareja2_id, es_bye: p.es_bye,
         siguiente_partido_id: p.siguiente_key ? idPorKey.get(p.siguiente_key) : null,
         siguiente_slot: p.siguiente_slot ?? null,
@@ -946,7 +950,7 @@ async function generarLlave(torneo, { categoria_id, forzar = false, notificar = 
       idPorKey.set(p.key, creado.id);
     }
     await tc.update({ estado: 'llaves' }, { transaction: t });
-    await TorneoLlaveProgramacion.destroy({ where: { torneo_id: torneo.id, categoria_id: cat }, transaction: t });
+    await TorneoLlaveProgramacion.destroy({ where: { torneo_id: torneo.id, ...dv.div(tc) }, transaction: t });
     await sincronizarEstado(torneo, t);
     await sincronizarAgenda(torneo, t);
   });
@@ -955,13 +959,13 @@ async function generarLlave(torneo, { categoria_id, forzar = false, notificar = 
     // Agradecimiento a los que quedaron afuera en zonas
     const clasif = new Set(clasificados.map(c => c.pareja_id));
     const afuera = await TorneoPareja.findAll({
-      where: { torneo_id: torneo.id, categoria_id: cat, zona_id: { [Op.ne]: null }, id: { [Op.notIn]: [...clasif] } },
+      where: { torneo_id: torneo.id, ...dv.div(tc), zona_id: { [Op.ne]: null }, id: { [Op.notIn]: [...clasif] } },
       include: [{ model: TorneoJugador, as: 'jugadores' }],
     });
     for (const p of afuera) notifier.aPareja(torneo.id_tenant, p, notifier.mensajes.eliminados(torneo, p));
     await notificarProximos(torneo, { parejaIds: [...parejas.keys()] });
   }
-  return { categoria_id: cat, tam: cuadro.tam, clasificados: clasificados.length, byes: Math.max(0, cuadro.tam - clasificados.length) };
+  return { categoria_id: cat, genero: tc.genero, tam: cuadro.tam, clasificados: clasificados.length, byes: Math.max(0, cuadro.tam - clasificados.length) };
 }
 
 /**
@@ -989,7 +993,7 @@ async function configurarInicioLlave(torneo, categoriaId, body = {}) {
   if (cuando(v.llave_inicio_fecha, v.llave_inicio_hora) && cuando(v.semis_fecha, v.semis_hora) && cuando(v.semis_fecha, v.semis_hora) < cuando(v.llave_inicio_fecha, v.llave_inicio_hora)) throw httpError(400, 'Las semifinales no pueden ser antes del inicio de la llave.');
   await tc.update(patchTc);
   const r = tc.toJSON();
-  return { categoria_id: r.categoria_id, llave_inicio_fecha: r.llave_inicio_fecha, llave_inicio_hora: r.llave_inicio_hora, semis_fecha: r.semis_fecha, semis_hora: r.semis_hora, final_fecha: r.final_fecha, final_hora: r.final_hora };
+  return { categoria_id: r.categoria_id, genero: r.genero, llave_inicio_fecha: r.llave_inicio_fecha, llave_inicio_hora: r.llave_inicio_hora, semis_fecha: r.semis_fecha, semis_hora: r.semis_hora, final_fecha: r.final_fecha, final_hora: r.final_hora };
 }
 
 /**
@@ -1004,12 +1008,12 @@ function minimosPorRonda(tc, dias) {
   return (p) => (p.ronda === 'semifinal' ? semis : p.ronda === 'final' ? final : 0);
 }
 
-/** Cuadro de referencia de una categoría (zonas reales o estimadas con las inscriptas). */
-async function cuadroReferencia(torneo, cat, zonas) {
+/** Cuadro de referencia de una división (zonas reales o estimadas con las inscriptas). @param {{categoria_id, genero}} d */
+async function cuadroReferencia(torneo, d, zonas) {
   let numZonas = zonas.length;
   let n = zonas.reduce((a, z) => a + z.tabla.length, 0);
   if (!numZonas) {
-    n = await TorneoPareja.count({ where: { torneo_id: torneo.id, categoria_id: cat, estado_pago: PAREJAS_ACTIVAS } });
+    n = await TorneoPareja.count({ where: { torneo_id: torneo.id, ...dv.div(d), estado_pago: PAREJAS_ACTIVAS } });
     if (n < 2) return null;
     numZonas = cantidadZonasDe(torneo, n) ?? fx.cantidadZonas(n, torneo.parejas_por_zona);
   }
@@ -1019,13 +1023,14 @@ async function cuadroReferencia(torneo, cat, zonas) {
   return { numZonas, K, estimada: !zonas.length, cuadro: fx.armarLlavePorZonas(numZonas, K, null, opts), regla: brackets.reglaPara(numZonas, K, opts) };
 }
 
-/** Horarios fijados a mano en la llave de referencia: Map(categoria_id → Map(clave → fila)). */
+/** Horarios fijados a mano en la llave de referencia: Map(clave de división "5:femenino" → Map(clave → fila)). */
 async function fijadosLlave(torneo) {
   const filas = await TorneoLlaveProgramacion.findAll({ where: { torneo_id: torneo.id }, raw: true });
   const out = new Map();
   for (const f of filas) {
-    if (!out.has(f.categoria_id)) out.set(f.categoria_id, new Map());
-    out.get(f.categoria_id).set(f.clave, f);
+    const k = dv.clave(f.categoria_id, f.genero || torneo.genero);
+    if (!out.has(k)) out.set(k, new Map());
+    out.get(k).set(f.clave, f);
   }
   return out;
 }
@@ -1083,13 +1088,13 @@ async function simularLlaves(torneo) {
   const dur = Number(torneo.duracion_partido) || 90;
   const out = new Map();
   for (const tc of pendientes) {
-    const zonas = await tablasDeZonas(torneo, false, tc.categoria_id);
-    const ref = await cuadroReferencia(torneo, tc.categoria_id, zonas);
+    const zonas = await tablasDeZonas(torneo, false, tc);
+    const ref = await cuadroReferencia(torneo, tc, zonas);
     if (!ref) continue;
-    const { maxAbs } = await estadoAgenda(torneo, slots, { categoria_id: tc.categoria_id, ronda: 'zona' });
+    const { maxAbs } = await estadoAgenda(torneo, slots, { ...dv.div(tc), ronda: 'zona' });
     const inicioAbs = tc.llave_inicio_fecha && tc.llave_inicio_hora && dias.includes(tc.llave_inicio_fecha)
       ? dias.indexOf(tc.llave_inicio_fecha) * 1440 + fx.toMin(tc.llave_inicio_hora) : 0;
-    const propios = fijados.get(tc.categoria_id);
+    const propios = fijados.get(dv.claveDe(tc));
     if (!inicioAbs && !maxAbs && !propios?.size) continue;   // sin inicio, zonas ni horarios fijados: nada que simular
     const partidos = ref.cuadro.rondas.flatMap(r => r.partidos.map(p => ({ ...p, ronda: r.ronda }))).filter(p => !p.es_bye);
     const { previos, resto } = aplicarFijados(partidos, propios, dias, new Set(), null, dur);   // ya reservados arriba
@@ -1108,7 +1113,7 @@ async function simularLlaves(torneo) {
         if (d && d.abs + dur + Number(torneo.descanso_minimo || 0) > a.abs) conflictos.add(p.key);
       }
     }
-    out.set(tc.categoria_id, { asignacion, canchas, conflictos });
+    out.set(dv.claveDe(tc), { asignacion, canchas, conflictos });
   }
   return out;
 }
@@ -1118,8 +1123,8 @@ async function simularLlaves(torneo) {
  * si una zona ya terminó, su lugar muestra la pareja que quedó en esa posición.
  * Sin zonas armadas, estima la cantidad de zonas con las parejas inscriptas.
  */
-async function llavePrevista(torneo, cat, zonas, simulacion = null) {
-  const ref = await cuadroReferencia(torneo, cat, zonas);
+async function llavePrevista(torneo, d, zonas, simulacion = null) {
+  const ref = await cuadroReferencia(torneo, d, zonas);
   if (!ref) return null;
   const { numZonas, K, cuadro, regla } = ref;
   // Horario simulado de cada partido (si la categoría tiene inicio o zonas programadas)
@@ -1195,7 +1200,7 @@ async function registrarResultado(torneo, partidoId, data, { usuario = {} } = {}
     if (!partido) throw httpError(404, 'Partido no encontrado');
     if (partido.es_bye) throw httpError(400, 'Un bye no lleva resultado.');
     if (!partido.pareja1_id || !partido.pareja2_id) throw httpError(409, 'Todavía no están definidas las dos parejas.');
-    const tc = await resolverCategoria(torneo, partido.categoria_id, t);
+    const tc = await resolverCategoria(torneo, { categoria_id: partido.categoria_id, genero: partido.genero }, t);
     if (partido.ronda === 'final' && tc.puntos_asignados) {
       throw httpError(409, 'Los puntos anuales de este torneo ya se asignaron: corregí el ranking a mano.');
     }
@@ -1260,11 +1265,12 @@ async function registrarResultado(torneo, partidoId, data, { usuario = {} } = {}
   // Zona de la categoría terminada → armar SU llave automáticamente
   let llave = null;
   const fresh = await Torneo.findByPk(torneo.id);
-  const jugado = await TorneoPartido.findByPk(partidoId, { attributes: ['categoria_id'] });
-  const tcFresh = await TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: jugado.categoria_id } });
+  const jugado = await TorneoPartido.findByPk(partidoId, { attributes: ['categoria_id', 'genero'] });
+  const divJugado = { categoria_id: jugado.categoria_id, genero: jugado.genero || torneo.genero };
+  const tcFresh = await TorneoCategoria.findOne({ where: { torneo_id: torneo.id, ...divJugado } });
   if (tcFresh?.estado === 'zonas') {
-    const pendientes = await TorneoPartido.count({ where: { torneo_id: torneo.id, categoria_id: jugado.categoria_id, ronda: 'zona', estado: { [Op.notIn]: ['jugado', 'walkover'] } } });
-    if (pendientes === 0) llave = await generarLlave(fresh, { categoria_id: jugado.categoria_id }).catch(err => ({ error: err.message }));
+    const pendientes = await TorneoPartido.count({ where: { torneo_id: torneo.id, ...divJugado, ronda: 'zona', estado: { [Op.notIn]: ['jugado', 'walkover'] } } });
+    if (pendientes === 0) llave = await generarLlave(fresh, { categoria_id: dv.claveDe(divJugado) }).catch(err => ({ error: err.message }));
   }
   return { ok: true, llave };
 }
@@ -1278,7 +1284,7 @@ async function quitarResultado(torneo, partidoId) {
   await sequelize.transaction(async (t) => {
     const p = await TorneoPartido.findOne({ where: { id: partidoId, torneo_id: torneo.id }, lock: t.LOCK.UPDATE, transaction: t });
     if (!p) throw httpError(404, 'Partido no encontrado');
-    const tc = await resolverCategoria(torneo, p.categoria_id, t);
+    const tc = await resolverCategoria(torneo, { categoria_id: p.categoria_id, genero: p.genero }, t);
     if (tc.estado !== 'zonas') throw httpError(409, 'Solo se pueden borrar resultados de zona antes de generar la llave.');
     if (p.ronda !== 'zona') throw httpError(409, 'Solo se pueden borrar resultados de zona.');
     for (const { dest, slot } of await dependientes(p, t)) {
@@ -1435,12 +1441,12 @@ async function reprogramarPartido(torneo, partidoId, datos = {}, { notificar = t
 async function programarPrevista(torneo, categoriaId, clave, datos = {}, { usuario = {}, motivo = null, puede = () => true } = {}) {
   const tc = await resolverCategoria(torneo, categoriaId);
   if (!['pendiente', 'zonas'].includes(tc.estado)) throw httpError(409, 'La llave ya está generada: reprogramá el partido desde la llave.');
-  const zonas = await tablasDeZonas(torneo, false, tc.categoria_id);
-  const ref = await cuadroReferencia(torneo, tc.categoria_id, zonas);
+  const zonas = await tablasDeZonas(torneo, false, tc);
+  const ref = await cuadroReferencia(torneo, tc, zonas);
   const partido = ref?.cuadro.rondas.flatMap(r => r.partidos).find(p => p.key === clave);
   if (!partido) throw httpError(404, 'Partido de la llave no encontrado.');
   if (partido.es_bye) throw httpError(400, 'Un BYE no se programa.');
-  const actual = await TorneoLlaveProgramacion.findOne({ where: { torneo_id: torneo.id, categoria_id: tc.categoria_id, clave } });
+  const actual = await TorneoLlaveProgramacion.findOne({ where: { torneo_id: torneo.id, ...dv.div(tc), clave } });
   if (datos.estado === 'pendiente') {
     if (actual) await actual.destroy();
     return { clave, automatico: true };
@@ -1465,9 +1471,9 @@ async function programarPrevista(torneo, categoriaId, clave, datos = {}, { usuar
   if (usados.has(`${slot.field_id}|${slot.abs}`)) throw httpError(409, 'Ya hay un partido del torneo en esa cancha y horario.');
   const otro = await TorneoLlaveProgramacion.findOne({ where: { torneo_id: torneo.id, field_id: fieldId, fecha, hora, ...(actual && { id: { [Op.ne]: actual.id } }) } });
   if (otro) throw httpError(409, 'Ese horario ya está fijado para otro partido de la llave.');
-  const fila = { torneo_id: torneo.id, categoria_id: tc.categoria_id, clave, field_id: fieldId, fecha, hora, motivo: motivo ? String(motivo).trim().slice(0, 255) || null : null, usuario_id: usuario.id || null, usuario: usuario.nombre || null };
+  const fila = { torneo_id: torneo.id, ...dv.div(tc), clave, field_id: fieldId, fecha, hora, motivo: motivo ? String(motivo).trim().slice(0, 255) || null : null, usuario_id: usuario.id || null, usuario: usuario.nombre || null };
   if (actual) await actual.update(fila); else await TorneoLlaveProgramacion.create(fila);
-  console.log(`[torneos] llave de referencia · torneo ${torneo.id} · ${rk.nombreCat(tc.categoria_id)} · ${clave} fijado ${fecha} ${hora} cancha ${fieldId} · ${usuario.nombre || '?'}`);
+  console.log(`[torneos] llave de referencia · torneo ${torneo.id} · ${dv.nombreDivision(tc.categoria_id, tc.genero)} · ${clave} fijado ${fecha} ${hora} cancha ${fieldId} · ${usuario.nombre || '?'}`);
   return { clave, automatico: false, fecha, hora, field_id: fieldId };
 }
 
@@ -1489,11 +1495,11 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
   const elegida = categoria_id ? await resolverCategoria(torneo, categoria_id) : (cats.find(c => c.estado !== 'pendiente') || cats[0]);
   const cat = elegida?.categoria_id ?? null;
   const partidos = await TorneoPartido.findAll({
-    where: { torneo_id: torneo.id, ...(cat && { categoria_id: cat }) },
+    where: { torneo_id: torneo.id, ...(elegida && dv.div(elegida)) },
     include: incluirPartido(publico),
     order: [['fecha', 'ASC'], ['hora', 'ASC'], ['orden', 'ASC']],
   });
-  const zonas = await tablasDeZonas(torneo, publico, cat);
+  const zonas = await tablasDeZonas(torneo, publico, elegida || null);
   // Última reprogramación de cada partido (auditoría visible)
   const ultimas = new Map();
   if (!publico && partidos.length) {
@@ -1540,11 +1546,13 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
     .map(r => ({ ronda: r, nombre: brackets.nombreRonda(regla, r), partidos: partidos.filter(p => p.ronda === r).sort((a, b) => a.orden - b.orden).map(serial) }))
     .filter(r => r.partidos.length);
   const simulacion = cat && !llave.length ? await simularLlaves(torneo).catch(() => new Map()) : null;
-  const prevista = cat && !llave.length ? await llavePrevista(torneo, cat, zonas, simulacion?.get(cat) || null).catch(() => null) : null;
+  const prevista = cat && !llave.length ? await llavePrevista(torneo, elegida, zonas, simulacion?.get(dv.claveDe(elegida)) || null).catch(() => null) : null;
   return {
-    categoria_id: cat,
+    categoria_id: cat, genero: elegida?.genero || null, division: dv.claveDe(elegida),
+    // Divisiones (categoría × género); `clave` es la que usan las pantallas y la API ("5:femenino")
     categorias: cats.map(c => ({
-      categoria_id: c.categoria_id, nombre: rk.nombreCat(c.categoria_id), estado: c.estado, puntos_asignados: c.puntos_asignados,
+      clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDivision(c.categoria_id, c.genero), categoria_nombre: rk.nombreCat(c.categoria_id),
+      estado: c.estado, puntos_asignados: c.puntos_asignados, inscripciones_cerradas: Boolean(c.inscripciones_cerradas),
       llave_inicio_fecha: c.llave_inicio_fecha, llave_inicio_hora: c.llave_inicio_hora,
       semis_fecha: c.semis_fecha, semis_hora: c.semis_hora, final_fecha: c.final_fecha, final_hora: c.final_hora,
     })),

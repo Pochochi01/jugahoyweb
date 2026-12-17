@@ -25,6 +25,8 @@ const TorneoCategoria = sequelize.define('TorneoCategoria', {
   id: { type: T.INTEGER, primaryKey: true, autoIncrement: true },
   torneo_id: { type: T.INTEGER, allowNull: false },
   categoria_id: { type: T.TINYINT, allowNull: false },
+  // División = categoría + género (único por torneo)
+  genero: { type: T.ENUM('masculino', 'femenino', 'mixto'), allowNull: false, defaultValue: 'masculino' },
   estado: { type: T.ENUM('pendiente', 'zonas', 'llaves', 'finalizado'), defaultValue: 'pendiente' },
   puntos_asignados: { type: T.BOOLEAN, defaultValue: false },
   // Se activa al armar zonas; solo admin general / del club / organizador reabren (auditado)
@@ -148,7 +150,7 @@ const TorneoJugadorCambio = sequelize.define('TorneoJugadorCambio', {
 // Auditoría de inscripciones: alta, modificación, baja, zonas generadas, bloqueo y reapertura
 const TorneoInscripcionEvento = sequelize.define('TorneoInscripcionEvento', {
   id: { type: T.INTEGER, primaryKey: true, autoIncrement: true },
-  torneo_id: { type: T.INTEGER, allowNull: false }, categoria_id: T.TINYINT, pareja_id: T.INTEGER,
+  torneo_id: { type: T.INTEGER, allowNull: false }, categoria_id: T.TINYINT, genero: T.ENUM('masculino', 'femenino', 'mixto'), pareja_id: T.INTEGER,
   accion: { type: T.ENUM('inscripcion_creada', 'inscripcion_modificada', 'inscripcion_eliminada', 'zonas_generadas', 'inscripciones_bloqueadas', 'inscripciones_reabiertas'), allowNull: false },
   detalle: T.JSON, motivo: T.STRING(500), usuario_id: T.INTEGER, usuario: T.STRING(150),
 }, { tableName: 'torneo_inscripcion_eventos', updatedAt: false });
@@ -156,7 +158,7 @@ const TorneoInscripcionEvento = sequelize.define('TorneoInscripcionEvento', {
 // Horarios fijados a mano en la llave de referencia (antes de generarla)
 const TorneoLlaveProgramacion = sequelize.define('TorneoLlaveProgramacion', {
   id: { type: T.INTEGER, primaryKey: true, autoIncrement: true },
-  torneo_id: { type: T.INTEGER, allowNull: false }, categoria_id: { type: T.TINYINT, allowNull: false },
+  torneo_id: { type: T.INTEGER, allowNull: false }, categoria_id: { type: T.TINYINT, allowNull: false }, genero: T.ENUM('masculino', 'femenino', 'mixto'),
   clave: { type: T.STRING(20), allowNull: false },                 // partido del cuadro fijo: "cuartos-1", "final-1"
   field_id: { type: T.INTEGER, allowNull: false }, fecha: { type: T.DATEONLY, allowNull: false }, hora: { type: T.STRING(5), allowNull: false },
   motivo: T.STRING(255), usuario_id: T.INTEGER, usuario: T.STRING(150),

@@ -113,7 +113,7 @@ function TorneoCard({ t, tab }) {
       <Trophy className="w-8 h-8 text-primary shrink-0" />
       <div className="min-w-0 flex-1">
         <div className="font-semibold truncate">{t.nombre}</div>
-        <div className="text-xs text-muted-foreground truncate">{t.liga?.nombre} · {t.categorias.map(c => c.nombre).join(' · ')} {GENEROS[t.genero]}</div>
+        <div className="text-xs text-muted-foreground truncate">{t.liga?.nombre} · {t.categorias.map(c => c.nombre).join(' · ')}</div>
         <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5"><CalendarDays className="w-3 h-3" /> {fechaCorta(t.fecha_inicio)} → {fechaCorta(t.fecha_fin)}{t.club && <> · <MapPin className="w-3 h-3" /> {t.club.nombre}</>}</div>
       </div>
       <div className="flex flex-col items-end gap-1 shrink-0">
@@ -414,7 +414,7 @@ export function JugadorTorneo() {
   const [categoria, setCategoria] = useState(null);
   const [soloMios, setSoloMios] = useState(false);
   const c = useCarga(() => jugador.torneo(id, categoria ? { categoria_id: categoria } : {}), [id, categoria]);
-  const rk = useCarga(() => (tab === 'posiciones' && c.data ? jugador.posiciones(id, { categoria_id: c.data.categoria_id }) : Promise.resolve(null)), [id, tab, c.data?.categoria_id]);
+  const rk = useCarga(() => (tab === 'posiciones' && c.data ? jugador.posiciones(id, { categoria_id: c.data.division || c.data.categoria_id }) : Promise.resolve(null)), [id, tab, c.data?.division]);
   const setTab = (k) => setParams(p => { p.set('tab', k); return p; }, { replace: true });
   // Tiempo real: mientras el torneo se juega, se refresca cada 30 s (sin perder lo que se ve)
   const enJuego = ['zonas', 'llaves'].includes(c.data?.torneo?.estado);
@@ -435,7 +435,7 @@ export function JugadorTorneo() {
           <>
             <div className="card space-y-1">
               <div className="flex flex-wrap items-center gap-2"><h1 className="text-xl font-bold">{t.nombre}</h1><EstadoBadge estado={t.estado} /></div>
-              <div className="text-sm text-muted-foreground">{t.liga && <Link to={`/jugador/liga/${t.liga.id}`} className="text-primary">{t.liga.nombre}</Link>} · {t.categorias.map(x => x.nombre).join(' · ')} {GENEROS[t.genero]}</div>
+              <div className="text-sm text-muted-foreground">{t.liga && <Link to={`/jugador/liga/${t.liga.id}`} className="text-primary">{t.liga.nombre}</Link>} · {t.categorias.map(x => x.nombre).join(' · ')}</div>
               <div className="text-sm text-muted-foreground">{fechaCorta(t.fecha_inicio)} → {fechaCorta(t.fecha_fin)}{t.club && ` · ${t.club.nombre}`}</div>
               {!t.participa && <div className="text-xs text-muted-foreground">No jugás este torneo: lo ves por ser de tu misma liga.</div>}
             </div>
@@ -446,7 +446,7 @@ export function JugadorTorneo() {
                   className={`px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px ${tab === k ? 'border-primary text-primary font-medium' : 'border-transparent text-muted-foreground'}`}>{l}</button>
               ))}
             </div>
-            {tab !== 'info' && d.categorias?.length > 1 && <CategoriaTabs categorias={d.categorias} value={d.categoria_id} onChange={setCategoria} />}
+            {tab !== 'info' && d.categorias?.length > 1 && <CategoriaTabs categorias={d.categorias} value={d.division || d.categoria_id} onChange={setCategoria} />}
             {c.cargando && <Sk className="h-1 w-full" />}
 
             {tab === 'info' && (

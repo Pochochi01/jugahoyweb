@@ -13,6 +13,7 @@
  */
 const { Op } = require('sequelize');
 const m = require('../../models');
+const dv = require('./divisiones');
 
 const httpError = (status, message, extra) => Object.assign(new Error(message), { status }, extra);
 const ACTIVAS = ['pendiente', 'pagado'];
@@ -145,9 +146,9 @@ function asegurarAbiertas(tc) {
 /** Administrador General, administrador del club u organizador del torneo. */
 const puedeReabrir = (req) => ['general_admin', 'complex_admin'].includes(req.user?.rol) || Boolean(req.organizador);
 
-async function auditar(torneo, { categoria_id = null, pareja_id = null, accion, detalle = null, motivo = null, usuario = {} }, transaction) {
+async function auditar(torneo, { categoria_id = null, genero = null, pareja_id = null, accion, detalle = null, motivo = null, usuario = {} }, transaction) {
   await m.TorneoInscripcionEvento.create({
-    torneo_id: torneo.id, categoria_id, pareja_id, accion, detalle, motivo,
+    torneo_id: torneo.id, categoria_id, genero: genero || (categoria_id ? torneo.genero : null), pareja_id, accion, detalle, motivo,
     usuario_id: usuario?.id || null, usuario: usuario?.nombre || null,
   }, { transaction });
 }
@@ -155,14 +156,16 @@ async function auditar(torneo, { categoria_id = null, pareja_id = null, accion, 
 async function cerrar(torneo, tc, usuario, transaction) {
   if (tc.inscripciones_cerradas) return;
   await tc.update({ inscripciones_cerradas: true }, { transaction });
-  await auditar(torneo, { categoria_id: tc.categoria_id, accion: 'inscripciones_bloqueadas', detalle: { causa: 'zonas_generadas' }, usuario }, transaction);
+  await auditar(torneo, { ...dv.div(tc), accion: 'inscripciones_bloqueadas', detalle: { causa: 'zonas_generadas' }, usuario }, transaction);
 }
 
 async function reabrir(torneo, categoriaId, { motivo, usuario }) {
   const texto = String(motivo || '').trim();
   if (texto.length < 5) throw httpError(400, 'Indicá el motivo de la reapertura (mínimo 5 caracteres).');
   return m.sequelize.transaction(async (t) => {
-    const cats = await m.TorneoCategoria.findAll({ where: { torneo_id: torneo.id, ...(categoriaId && { categoria_id: Number(categoriaId) }) }, transaction: t, lock: t.LOCK.UPDATE });
+    // categoriaId: clave de división "5:femenino" (o la categoría sola: todas sus divisiones)
+    const pedido = dv.parseClave(categoriaId);
+    const cats = await m.TorneoCategoria.findAll({ where: { torneo_id: torneo.id, ...(pedido && { categoria_id: pedido.categoria_id, ...(pedido.genero && { genero: pedido.genero }) }) }, transaction: t, lock: t.LOCK.UPDATE });
     if (!cats.length) throw httpError(404, 'Categoría no encontrada en el torneo.');
     const cerradas = cats.filter(c => c.inscripciones_cerradas);
     if (!cerradas.length) throw httpError(409, 'Las inscripciones ya están abiertas.');
@@ -170,15 +173,15 @@ async function reabrir(torneo, categoriaId, { motivo, usuario }) {
     for (const c of cerradas) {
       if (['llaves', 'finalizado'].includes(c.estado)) throw httpError(409, 'La categoría ya está en la fase de llaves: no se pueden reabrir las inscripciones.');
       await c.update({ inscripciones_cerradas: false }, { transaction: t });
-      await auditar(torneo, { categoria_id: c.categoria_id, accion: 'inscripciones_reabiertas', motivo: texto.slice(0, 500), usuario }, t);
+      await auditar(torneo, { ...dv.div(c), accion: 'inscripciones_reabiertas', motivo: texto.slice(0, 500), usuario }, t);
     }
-    return { reabiertas: cerradas.map(c => c.categoria_id) };
+    return { reabiertas: cerradas.map(c => dv.claveDe(c)) };
   });
 }
 
 function historial(torneo, { categoria_id, limite = 300 } = {}) {
   return m.TorneoInscripcionEvento.findAll({
-    where: { torneo_id: torneo.id, ...(categoria_id && { categoria_id: Number(categoria_id) }) },
+    where: { torneo_id: torneo.id, ...(dv.parseClave(categoria_id) && { categoria_id: dv.parseClave(categoria_id).categoria_id, ...(dv.parseClave(categoria_id).genero && { genero: dv.parseClave(categoria_id).genero }) }) },
     order: [['id', 'DESC']], limit: Math.min(Number(limite) || 300, 1000),
   });
 }

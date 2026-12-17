@@ -6,6 +6,7 @@ const sequelize = require('../config/database');
 const TorneoPareja = sequelize.define('TorneoPareja', {
   id:          { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
   torneo_id:   { type: DataTypes.INTEGER, allowNull: false },
+  genero: { type: DataTypes.ENUM('masculino', 'femenino', 'mixto'), allowNull: true },   // división = categoria_id + genero
   zona_id:     { type: DataTypes.INTEGER, allowNull: true },
   categoria_id: { type: DataTypes.TINYINT, allowNull: true },   // categoría del torneo en la que juega
   horarios_preferidos: { type: DataTypes.JSON, allowNull: false, defaultValue: [] },

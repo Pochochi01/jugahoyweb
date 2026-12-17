@@ -12,7 +12,9 @@ const Torneo = sequelize.define('Torneo', {
   deporte:            { type: DataTypes.ENUM('futbol', 'padel', 'tenis', 'basquet', 'voley', 'squash', 'otro'), allowNull: false, defaultValue: 'padel' },
   descripcion:        { type: DataTypes.TEXT },
   categoria:          { type: DataTypes.TINYINT, allowNull: false, validate: { min: 1, max: 8 } },
-  genero:             { type: DataTypes.ENUM('masculino', 'femenino', 'mixto'), allowNull: false },
+  genero:             { type: DataTypes.ENUM('masculino', 'femenino', 'mixto'), allowNull: false },   // género principal (compatibilidad)
+  // Géneros habilitados (uno o varios): las divisiones son categoría × género (torneo_categorias)
+  generos:            { type: DataTypes.JSON, allowNull: true },
   // borrador → inscripcion → zonas → llaves → finalizado  (o cancelado)
   estado:             { type: DataTypes.ENUM('borrador', 'inscripcion', 'zonas', 'llaves', 'finalizado', 'cancelado'), defaultValue: 'borrador' },
   fecha_inicio:       { type: DataTypes.DATEONLY, allowNull: false },

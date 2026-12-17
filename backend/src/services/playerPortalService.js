@@ -14,6 +14,7 @@
  */
 const crypto = require('crypto');
 const fmtPartido = require('./torneos/formatoPartido');
+const dv = require('./torneos/divisiones');
 const bcrypt = require('bcryptjs');
 const { Op } = require('sequelize');
 const m = require('../models');
@@ -29,7 +30,7 @@ const MAX_INTENTOS = 5;
 const BLOQUEO_MIN = 15;
 const INDICE_TTL_MS = 5 * 60 * 1000;
 const ESTADOS_VISIBLES = ['inscripcion', 'zonas', 'llaves', 'finalizado', 'cancelado'];
-const TORNEO_PUBLICO = ['id', 'id_tenant', 'liga_id', 'nombre', 'descripcion', 'categoria', 'genero', 'estado', 'fecha_inicio', 'fecha_fin', 'tipo', 'tercer_set', 'formato', 'formato_partidos', 'parejas_por_zona', 'clasifican_por_zona', 'imagen_evento'];
+const TORNEO_PUBLICO = ['id', 'id_tenant', 'liga_id', 'nombre', 'descripcion', 'categoria', 'genero', 'generos', 'estado', 'fecha_inicio', 'fecha_fin', 'tipo', 'tercer_set', 'formato', 'formato_partidos', 'parejas_por_zona', 'clasifican_por_zona', 'imagen_evento'];
 
 // ── Auditoría (no bloquea la respuesta) ───────────────────────
 function log(req, accion, { dni, recurso, recurso_id, status } = {}) {
@@ -179,7 +180,7 @@ async function serialTorneos(torneos, v) {
   if (!torneos.length) return [];
   const ids = torneos.map(t => t.id);
   const [cats, ligas, clubs] = await Promise.all([
-    TorneoCategoria.findAll({ where: { torneo_id: ids }, attributes: ['torneo_id', 'categoria_id', 'estado'], raw: true }),
+    TorneoCategoria.findAll({ where: { torneo_id: ids }, attributes: ['torneo_id', 'categoria_id', 'genero', 'estado'], raw: true }),
     TorneoLiga.findAll({ where: { id: [...new Set(torneos.map(t => t.liga_id))] }, attributes: ['id', 'nombre'], raw: true }),
     Complex.findAll({ where: { id: [...new Set(torneos.map(t => t.id_tenant))] }, attributes: ['id', 'nombre', 'ciudad'], raw: true }),
   ]);
@@ -189,7 +190,8 @@ async function serialTorneos(torneos, v) {
       ...Object.fromEntries(TORNEO_PUBLICO.map(k => [k, t[k]])),
       liga: ligas.find(l => l.id === t.liga_id) || null,
       club: clubs.find(c => c.id === t.id_tenant) || null,
-      categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({ categoria_id: c.categoria_id, nombre: rk.nombreCat(c.categoria_id), estado: c.estado })),
+      generos: dv.generosDe(t),
+      categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDivision(c.categoria_id, c.genero), estado: c.estado })),
       participa: Boolean(mia), mi_categoria_id: mia?.categoria_id ?? null,
     };
   });
@@ -260,9 +262,16 @@ async function cacheado(torneo, clave, fn) {
   return val;
 }
 
-/** Fixture público (sin DNI ni teléfonos) de la categoría pedida o la del jugador. */
+/** División del jugador en el torneo ("5:femenino"), según su pareja. */
+async function miDivision(torneo, mia) {
+  if (!mia?.pareja_id) return null;
+  const p = await TorneoPareja.findByPk(mia.pareja_id, { attributes: ['categoria_id', 'genero'], raw: true });
+  return p?.categoria_id ? dv.clave(p.categoria_id, p.genero || torneo.genero) : null;
+}
+
+/** Fixture público (sin DNI ni teléfonos) de la división pedida o la del jugador. */
 async function fixtureDe(torneo, mia, categoriaId) {
-  const cat = categoriaId || mia?.categoria_id || undefined;
+  const cat = categoriaId || (await miDivision(torneo, mia)) || undefined;
   return cacheado(torneo, `fx:${cat || ''}`, () => torneoSvc.fixture(torneo, { publico: true, categoria_id: cat }));
 }
 
@@ -275,7 +284,7 @@ async function torneo(acceso, id, q = {}) {
 
 async function standings(acceso, id, q = {}) {
   const { torneo: t, mia } = await exigirTorneo(acceso, id);
-  const cat = q.categoria_id || mia?.categoria_id || null;
+  const cat = q.categoria_id || (await miDivision(t, mia)) || null;
   return cacheado(t, `rk:${cat || ''}`, () => torneoSvc.rankingJugadores(t, cat));
 }
 

@@ -95,8 +95,21 @@ export const errMsg = (e, fallback = 'Ocurrió un error') => e?.message || fallb
 // ── Ligas y categorías ────────────────────────────────────────
 /** "7ma", "1ra", "8va" (nombre de catálogo de la categoría). */
 export const catNombre = (c) => `${c}${{ 1: 'ra', 2: 'da', 3: 'ra', 4: 'ta', 5: 'ta', 6: 'ta', 7: 'ma', 8: 'va' }[c] || 'ª'}`;
-/** Categorías de un torneo (multi-categoría); compatibilidad con torneos de una sola. */
-export const categoriasDe = (t) => (t?.categorias?.length ? t.categorias.map(c => c.categoria_id) : (t?.categoria ? [t.categoria] : []));
+/** Categorías de un torneo (sin repetir: una categoría puede tener varias divisiones de género). */
+export const categoriasDe = (t) => (t?.categorias?.length ? [...new Set(t.categorias.map(c => c.categoria_id))] : (t?.categoria ? [t.categoria] : []));
+/** Géneros habilitados (torneos anteriores: el único `genero`). */
+export const generosDe = (t) => (Array.isArray(t?.generos) && t.generos.length ? t.generos : (t?.genero ? [t.genero] : []));
+/** "Masculino · Femenino · Mixto" */
+export const generosTexto = (t) => generosDe(t).map(g => GENEROS[g] || g).join(' · ');
+/** Clave de una división (categoría + género): "5:femenino". */
+export const claveDivision = (c) => c?.clave || (c ? `${c.categoria_id}:${c.genero}` : null);
+/** Nombre de la división del torneo por su clave ("5ta Femenino"). */
+export const divNombre = (torneo, clave) => {
+  const d = (torneo?.categorias || []).find(c => claveDivision(c) === clave || String(c.categoria_id) === String(clave));
+  if (d?.nombre) return d.nombre;
+  const [cat, gen] = String(clave || '').split(':');
+  return `${catNombre(Number(cat))}${gen ? ` ${GENEROS[gen] || gen}` : ''}`;
+};
 /** "8va · 7ma · 5ta" */
 export const catsTexto = (t) => categoriasDe(t).map(catNombre).join(' · ');
 export const ESTADO_CATEGORIA = {

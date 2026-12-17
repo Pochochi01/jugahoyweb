@@ -17,10 +17,11 @@
 const { Op } = require('sequelize');
 const { sequelize, Torneo, TorneoPareja, TorneoJugador, TorneoPartido, TorneoTicket, TorneoJugadorCambio, TorneoCategoria } = require('../../models');
 const inscr = require('./inscripcionesService');
+const dv = require('./divisiones');
 
 /** 409 si la categoría de la pareja tiene las inscripciones cerradas. */
 async function asegurarAbiertas(torneo, pareja, transaction) {
-  inscr.asegurarAbiertas(await TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: pareja.categoria_id || torneo.categoria }, transaction }));
+  inscr.asegurarAbiertas(await TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: pareja.categoria_id || torneo.categoria, genero: pareja.genero || torneo.genero }, transaction }));
 }
 const rk = require('./rankingService');
 
@@ -85,8 +86,8 @@ async function validar(torneo, pareja, body, { actual = null } = {}) {
   // Género según el torneo (con la pareja completa)
   const generos = [...compañeros.map(j => j.genero), v.genero];
   if (generos.length === CUPO) {
-    const okGenero = { masculino: generos.every(g => g === 'masculino'), femenino: generos.every(g => g === 'femenino'), mixto: generos.includes('masculino') && generos.includes('femenino') }[torneo.genero];
-    if (!okGenero) throw httpError(400, torneo.genero === 'mixto' ? 'En un torneo mixto la pareja debe ser un hombre y una mujer.' : `Este torneo es ${torneo.genero}.`);
+    const generoDivision = pareja.genero || torneo.genero;
+    if (!dv.generoParejaOk(generoDivision, generos)) throw httpError(400, dv.mensajeGenero(generoDivision));
   }
   return v;
 }
@@ -97,7 +98,7 @@ async function registrarCambio(torneo, pareja, jugadorId, accion, anterior, nuev
     datos_anteriores: anterior, datos_nuevos: nuevo, usuario_id: usuario?.id || null, usuario: usuario?.nombre || null,
   }, { transaction });
   await inscr.auditar(torneo, {
-    categoria_id: pareja.categoria_id || null, pareja_id: pareja.id, accion: 'inscripcion_modificada',
+    categoria_id: pareja.categoria_id || null, genero: pareja.genero || null, pareja_id: pareja.id, accion: 'inscripcion_modificada',
     detalle: { plantel: accion, jugador_id: jugadorId, antes: anterior, despues: nuevo }, usuario,
   }, transaction);
 }
@@ -106,7 +107,7 @@ async function listar(torneo, parejaId) {
   const p = await cargarPareja(torneo, parejaId);
   const jugados = await partidosJugados(p.id);
   return {
-    pareja: { id: p.id, categoria_id: p.categoria_id, estado_pago: p.estado_pago, zona_id: p.zona_id },
+    pareja: { id: p.id, categoria_id: p.categoria_id, genero: p.genero, estado_pago: p.estado_pago, zona_id: p.zona_id },
     cupo: CUPO, participacion: jugados > 0, partidos_jugados: jugados,
     jugadores: p.jugadores.sort((a, b) => a.id - b.id).map(j => ({ id: j.id, ...snapshot(j) })),
   };

@@ -8,7 +8,7 @@ import { CategoriaTabs } from '../../components/torneos/CategoriasSelect';
 import { ResumenRelampago } from '../../components/torneos/FormatoRelampago';
 import { nombreFormato } from '../../utils/formatoPartido';
 import {
-  ESTADO_TORNEO, ESTADO_PAGO, GENEROS, TIPO_TORNEO, catLabel, money, fechaCorta, setsTxt, RONDA_LABEL, errMsg, catsTexto,
+  ESTADO_TORNEO, ESTADO_PAGO, GENEROS, TIPO_TORNEO, catLabel, money, fechaCorta, setsTxt, RONDA_LABEL, errMsg, catsTexto, generosTexto,
 } from '../../utils/torneos';
 
 const Wrap = ({ children }) => <div className="min-h-screen bg-background"><div className="max-w-5xl mx-auto p-4 md:p-6 space-y-5">{children}</div></div>;
@@ -33,7 +33,7 @@ export function TorneosListPage() {
           <Link key={t.id} to={`/torneos/${t.id}`} className="card hover:border-primary/50 transition-colors space-y-1">
             <div className="flex justify-between gap-2"><span className="font-semibold">{t.nombre}</span><span className={ESTADO_TORNEO[t.estado].cls}>{ESTADO_TORNEO[t.estado].label}</span></div>
             <div className="text-sm text-muted-foreground">{t.club?.nombre} · {t.club?.ciudad}</div>
-            <div className="text-xs">{t.liga?.nombre && <>{t.liga.nombre} · </>}{catsTexto(t)} {GENEROS[t.genero]} · {fechaCorta(t.fecha_inicio)} → {fechaCorta(t.fecha_fin)}</div>
+            <div className="text-xs">{t.liga?.nombre && <>{t.liga.nombre} · </>}{catsTexto(t)} · {generosTexto(t)} · {fechaCorta(t.fecha_inicio)} → {fechaCorta(t.fecha_fin)}</div>
           </Link>
         ))}
       </div>
@@ -54,7 +54,7 @@ export function TorneoPublicPage() {
 
   useEffect(() => { torneosPublic.get(id).then(setTorneo).catch(e => setError(errMsg(e))); }, [id]);
   useEffect(() => {
-    torneosPublic.fixture(id, categoria).then(r => { setFx(r); if (!categoria && r.categoria_id) setCategoria(r.categoria_id); }).catch(() => {});
+    torneosPublic.fixture(id, categoria).then(r => { setFx(r); if (!categoria && r.division) setCategoria(r.division); }).catch(() => {});
     torneosPublic.ranking(id, categoria).then(setRanking).catch(() => {});
   }, [id, categoria]);
   // Tiempo real: mientras se juega, el fixture (resultados y llave) se refresca cada 30 s con la pestaña visible
@@ -91,7 +91,7 @@ export function TorneoPublicPage() {
             <span className={ESTADO_TORNEO[torneo.estado].cls}>{ESTADO_TORNEO[torneo.estado].label}</span>
           </div>
           <div className="text-sm text-muted-foreground flex items-center gap-1"><MapPin className="w-4 h-4" /> {torneo.club?.nombre} · {torneo.club?.direccion}</div>
-          <div className="text-sm">{torneo.liga?.nombre && <>{torneo.liga.nombre} · </>}{catsTexto(torneo)} {GENEROS[torneo.genero]} · {fechaCorta(torneo.fecha_inicio)} → {fechaCorta(torneo.fecha_fin)}</div>
+          <div className="text-sm">{torneo.liga?.nombre && <>{torneo.liga.nombre} · </>}{catsTexto(torneo)} · {generosTexto(torneo)} · {fechaCorta(torneo.fecha_inicio)} → {fechaCorta(torneo.fecha_fin)}</div>
         </div>
       </div>
 

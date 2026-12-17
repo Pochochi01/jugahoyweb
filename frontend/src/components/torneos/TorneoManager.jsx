@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, Fragment } from 'react';
 import {
   ArrowLeft, Settings, MapPin, Users, CalendarDays, GitBranch, BarChart2, MessageCircle,
   ImagePlus, ExternalLink, RefreshCw, Check, X, Pencil, Send, Smartphone, Download,
@@ -21,7 +21,7 @@ import * as fmtP from '../../utils/formatoPartido';
 import { uploadUrl } from '../../services/torneosService';
 import {
   ESTADO_TORNEO, ESTADO_PAGO, GENEROS, TIPO_TORNEO, catLabel, money, fechaCorta, nombrePareja, errMsg, RONDA_LABEL, diasTorneo,
-  catNombre, catsTexto,
+  catNombre, catsTexto, generosTexto, claveDivision, divNombre, GENEROS as GEN_LABEL,
 } from '../../utils/torneos';
 
 const SECCIONES = [
@@ -60,8 +60,8 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
   useEffect(() => { recargar(); }, [recargar]);
   useEffect(() => {
     if (!torneo?.categorias?.length) return;
-    if (!torneo.categorias.some(c => c.categoria_id === categoria)) {
-      setCategoria((torneo.categorias.find(c => c.estado !== 'pendiente' && c.estado !== 'finalizado') || torneo.categorias[0]).categoria_id);
+    if (!torneo.categorias.some(c => claveDivision(c) === categoria)) {
+      setCategoria(claveDivision(torneo.categorias.find(c => c.estado !== 'pendiente' && c.estado !== 'finalizado') || torneo.categorias[0]));
     }
   }, [torneo, categoria]);
 
@@ -87,7 +87,7 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
             <span className="badge-blue">{TIPO_TORNEO[torneo.tipo]?.label}</span>
             {fmtP.esRelampago(torneo) && <span className="badge-yellow">{fmtP.nombreFormato(torneo.formato)}</span>}
             {torneo.liga && <span className="badge-neutral">{torneo.liga.nombre}</span>}
-            <span>{catsTexto(torneo)} · {GENEROS[torneo.genero]}</span>
+            <span>{catsTexto(torneo)} · {generosTexto(torneo)}</span>
             <span>{fechaCorta(torneo.fecha_inicio)} → {fechaCorta(torneo.fecha_fin)}</span>
           </div>
         </div>
@@ -227,8 +227,16 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
   const [pagado, setPagado] = useState(false);
   const [cerrada, setCerrada] = useState(false);   // inscripciones cerradas tras armar zonas
   const [version, setVersion] = useState(0);       // refresca el estado de inscripciones
+  // Vista: la división elegida en las pestañas, o todas agrupadas por división (con filtros de categoría y género)
+  const [todas, setTodas] = useState(false);
+  const [filtroCat, setFiltroCat] = useState('');
+  const [filtroGen, setFiltroGen] = useState('');
+  const div = (p) => `${p.categoria_id}:${p.genero || torneo.genero}`;
 
-  const cargar = useCallback(() => svc.listParejas(torneo.id, multi && categoria ? { categoria_id: categoria } : {}).then(setData).catch(() => {}), [svc, torneo.id, categoria, multi]);
+  const cargar = useCallback(() => {
+    const params = todas ? { ...(filtroCat && { categoria_id: filtroCat }), ...(filtroGen && { genero: filtroGen }) } : (multi && categoria ? { categoria_id: categoria } : {});
+    return svc.listParejas(torneo.id, params).then(setData).catch(() => {});
+  }, [svc, torneo.id, categoria, multi, todas, filtroCat, filtroGen]);
   useEffect(() => { cargar(); }, [cargar]);
   if (!data) return <Loader />;
 
@@ -246,7 +254,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {[['Cupo del torneo', data.cupo], [multi ? `Inscriptas ${catNombre(categoria)}` : 'Inscriptas', multi ? data.parejas.filter(p => ['pendiente', 'pagado'].includes(p.estado_pago)).length : data.ocupados], ['Libres (torneo)', data.libres], ['Recaudado', money(data.recaudado)]].map(([l, v]) => (
+        {[['Cupo del torneo', data.cupo], [multi ? `Inscriptas ${todas ? '(filtro)' : divNombre(torneo, categoria)}` : 'Inscriptas', multi ? data.parejas.filter(p => ['pendiente', 'pagado'].includes(p.estado_pago)).length : data.ocupados], ['Libres (torneo)', data.libres], ['Recaudado', money(data.recaudado)]].map(([l, v]) => (
           <div key={l} className="card py-3"><div className="text-xl font-bold">{v}</div><div className="text-xs text-muted-foreground">{l}</div></div>
         ))}
       </div>
@@ -273,14 +281,41 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
           }} />
       )}
 
+      {multi && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-border p-0.5" role="tablist" aria-label="Vista de inscripciones">
+            {[[false, divNombre(torneo, categoria)], [true, 'Todas las divisiones']].map(([v, l]) => (
+              <button key={String(v)} type="button" role="tab" aria-selected={todas === v} onClick={() => setTodas(v)}
+                className={`min-h-[36px] px-3 rounded-md text-sm ${todas === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}>{l}</button>
+            ))}
+          </div>
+          {todas && (
+            <>
+              <select className="input !w-auto text-sm" value={filtroCat} onChange={e => setFiltroCat(e.target.value)} aria-label="Filtrar por categoría">
+                <option value="">Todas las categorías</option>
+                {[...new Set((torneo.categorias || []).map(c => c.categoria_id))].map(c => <option key={c} value={c}>{catNombre(c)}</option>)}
+              </select>
+              <select className="input !w-auto text-sm" value={filtroGen} onChange={e => setFiltroGen(e.target.value)} aria-label="Filtrar por género">
+                <option value="">Todos los géneros</option>
+                {(torneo.generos || [torneo.genero]).map(g => <option key={g} value={g}>{GEN_LABEL[g]}</option>)}
+              </select>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="space-y-2">
         {lista.length === 0 && <div className="card text-sm text-muted-foreground text-center py-6">Sin inscripciones.</div>}
-        {lista.map(p => (
-          <div key={p.id} className="card py-3 flex flex-col md:flex-row md:items-center gap-3">
+        {lista.map((p, i) => (
+          <Fragment key={p.id}>
+          {todas && (i === 0 || div(lista[i - 1]) !== div(p)) && (
+            <h3 className="pt-3 text-sm font-bold uppercase tracking-wide text-muted-foreground">{divNombre(torneo, div(p))} · {lista.filter(x => div(x) === div(p)).length}</h3>
+          )}
+          <div className="card py-3 flex flex-col md:flex-row md:items-center gap-3">
             <div className="flex-1 min-w-0">
               <div className="font-medium">
                 {nombrePareja(p)}
-                {multi && p.categoria_id && <span className="ml-2 badge-neutral">{catNombre(p.categoria_id)}</span>}
+                {multi && p.categoria_id && <span className="ml-2 badge-neutral">{divNombre(torneo, div(p))}</span>}
                 {anual && <span className="ml-2 text-xs text-primary font-semibold">{p.puntos_ranking || 0} pts ranking</span>}
               </div>
               <div className="text-xs text-muted-foreground">
@@ -306,6 +341,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
               )}
             </div>
           </div>
+          </Fragment>
         ))}
       </div>
     </div>
@@ -324,7 +360,7 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   useEffect(() => { cargar(); }, [cargar, torneo.estado]);
 
   const anual = torneo.tipo === 'anual';
-  const estadoCat = fx?.categorias?.find(c => c.categoria_id === fx.categoria_id)?.estado;
+  const estadoCat = fx?.categorias?.find(c => claveDivision(c) === fx.division)?.estado;
   // Paso 1: vista previa de la siembra (no guarda). Paso 2: confirmar con la firma de esa vista.
   const [preview, setPreview] = useState(null);
   const [cargandoPrev, setCargandoPrev] = useState(false);
@@ -399,13 +435,13 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   return (
     <div className="space-y-4">
       {enCarga && (
-        <ResultadoModal torneo={torneo} p={enCarga} categoriaNombre={(torneo.categorias || []).length > 1 || categoria ? catNombre(categoria) : null}
+        <ResultadoModal torneo={torneo} p={enCarga} categoriaNombre={(torneo.categorias || []).length > 1 || categoria ? divNombre(torneo, categoria) : null}
           onClose={() => setEditando(null)} onSave={(d) => guardarResultado(enCarga, d)} />
       )}
       {['pendiente', 'zonas'].includes(estadoCat) && !['finalizado', 'cancelado'].includes(torneo.estado) && (
         <div className="card space-y-2">
           <div className="font-semibold text-sm flex items-center gap-2">
-            {fx.zonas.length ? 'Rearmar zonas' : 'Armar zonas y fixture'}{(torneo.categorias || []).length > 1 && ` de ${catNombre(categoria)}`}
+            {fx.zonas.length ? 'Rearmar zonas' : 'Armar zonas y fixture'}{(torneo.categorias || []).length > 1 && ` de ${divNombre(torneo, categoria)}`}
             <span className="badge-blue">{TIPO_TORNEO[torneo.tipo]?.label}</span>
           </div>
           <p className="text-xs text-muted-foreground">
@@ -458,7 +494,7 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
             ))}
           </div>
           <button className="btn-outline text-sm ml-auto flex items-center gap-1.5"
-            onClick={() => imprimirFixture({ torneo, fx, categoria: (torneo.categorias || []).length > 1 ? catNombre(categoria) : null })}>
+            onClick={() => imprimirFixture({ torneo, fx, categoria: (torneo.categorias || []).length > 1 ? divNombre(torneo, categoria) : null })}>
             <Download className="w-4 h-4" /> Descargar PDF
           </button>
         </div>
@@ -585,7 +621,7 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
     } catch (e) { setMsg({ error: errMsg(e) }); }
   };
   const zonasCompletas = fx.zonas.length > 0 && fx.zonas.every(z => z.completa);
-  const tc = fx.categorias?.find(c => c.categoria_id === fx.categoria_id);
+  const tc = fx.categorias?.find(c => claveDivision(c) === fx.division);
   const estadoCat = tc?.estado;
 
   return (
@@ -614,7 +650,7 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
             if (!window.confirm(`¿Borrar la llave${fx.categorias?.length > 1 ? ` de ${tc?.nombre}` : ''}?${jugados ? `\n\nSe perderán ${jugados} resultado(s) ya cargado(s).` : ''}\n\nEsta acción no se puede deshacer.`)) return;
             setBorrando(true); setMsg({});
             try {
-              const r = await svc.borrarLlave(torneo.id, fx.categoria_id);
+              const r = await svc.borrarLlave(torneo.id, fx.division);
               setMsg({ ok: `Llave borrada (${r.partidos_borrados} partido(s)${r.resultados_borrados ? `, ${r.resultados_borrados} resultado(s)` : ''}). Podés volver a generarla.` });
               cargar(); onChange();
             } catch (e) { setMsg({ error: errMsg(e) }); } finally { setBorrando(false); }
@@ -625,7 +661,7 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
       <Bracket llave={fx.llave} campeonId={fx.campeon} prevista={fx.llave_prevista}
         onReprogramar={permisos['tournament.match.reschedule'] !== false && !['finalizado', 'cancelado'].includes(torneo.estado) ? setReprogramando : undefined} />
       {reprogramando && (
-        <ReprogramarModal svc={svc} torneo={torneo} partido={reprogramando} permisos={permisos} categoria={fx.categoria_id}
+        <ReprogramarModal svc={svc} torneo={torneo} partido={reprogramando} permisos={permisos} categoria={fx.division}
           partidos={[...fx.zonas.flatMap(z => z.partidos), ...fx.llave.flatMap(r => r.partidos), ...(fx.llave_prevista?.rondas || []).flatMap(r => r.partidos).filter(p => p.fecha)]}
           onClose={() => setReprogramando(null)}
           onGuardado={(nueva) => { setReprogramando(null); setMsg({ ok: `Partido reprogramado: ${nueva}.` }); cargar(); onChange(); }} />
@@ -657,7 +693,7 @@ function InicioLlave({ svc, torneo, tc, prevista, onGuardado, onError }) {
     setGuardando(true);
     try {
       const body = Object.fromEntries(Object.entries(cambios).map(([k, x]) => [k, x || null]));
-      await svc.inicioLlave(torneo.id, tc.categoria_id, body);
+      await svc.inicioLlave(torneo.id, claveDivision(tc), body);
       onGuardado(cambios.fecha ? `Llave desde el ${fechaCorta(cambios.fecha)} a las ${cambios.hora} hs: se simularon los horarios de cada partido.` : 'Guardado: la llave empieza al terminar la fase de zonas.');
     } catch (e) { onError(errMsg(e)); } finally { setGuardando(false); }
   };
@@ -785,7 +821,7 @@ function PuntajeModal({ fila, torneo, onClose, onGuardar }) {
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Jugador</dt><dd className="font-medium">{fila.jugador}</dd>
-          <dt className="text-muted-foreground">Categoría</dt><dd>{fila.categoria_id ? catNombre(fila.categoria_id) : catsTexto(torneo)}{fila.categoria ? ` · juega ${catLabel(fila.categoria)}` : ''}</dd>
+          <dt className="text-muted-foreground">Categoría</dt><dd>{fila.categoria_id ? divNombre(torneo, `${fila.categoria_id}:${fila.genero || torneo.genero}`) : catsTexto(torneo)}{fila.categoria ? ` · juega ${catLabel(fila.categoria)}` : ''}</dd>
           <dt className="text-muted-foreground">Torneo</dt><dd>{torneo.nombre}</dd>
           <dt className="text-muted-foreground">Puntaje actual</dt>
           <dd><strong>{fila.puntos ?? 0}</strong>{fila.manual && <span className="text-xs text-muted-foreground"> (manual · por partidos: {fila.puntos_calculados ?? 0})</span>}</dd>

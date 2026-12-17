@@ -64,16 +64,20 @@ export function CategoriasMultiSelect({ value = [], onChange, disabled = false, 
   );
 }
 
-/** Selector del cuadro (categoría) en torneos con varias categorías. */
+/**
+ * Selector del cuadro: cada DIVISIÓN (categoría + género, ej. "5ta Femenino") tiene sus parejas, zonas y
+ * llave. value / onChange usan la clave de la división ("5:femenino").
+ */
 export function CategoriaTabs({ categorias = [], value, onChange }) {
   if (categorias.length < 2) return null;
+  const clave = (c) => c.clave || String(c.categoria_id);
   return (
-    <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Categoría del cuadro">
-      <span className="text-xs text-muted-foreground mr-1">Categoría:</span>
+    <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="División del cuadro">
+      <span className="text-xs text-muted-foreground mr-1">División:</span>
       {categorias.map(c => (
-        <button key={c.categoria_id} role="tab" aria-selected={value === c.categoria_id} onClick={() => onChange(c.categoria_id)}
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm border ${value === c.categoria_id ? 'border-primary bg-primary/15 text-primary font-medium' : 'border-border text-muted-foreground hover:text-foreground'}`}>
-          {catNombre(c.categoria_id)}
+        <button key={clave(c)} role="tab" aria-selected={String(value) === clave(c)} onClick={() => onChange(clave(c))}
+          className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 rounded-full text-sm border ${String(value) === clave(c) ? 'border-primary bg-primary/15 text-primary font-medium' : 'border-border text-muted-foreground hover:text-foreground'}`}>
+          {c.nombre || catNombre(c.categoria_id)}
           {c.estado && <span className={`${ESTADO_CATEGORIA[c.estado]?.cls} !text-[10px] !px-1.5 !py-0`}>{ESTADO_CATEGORIA[c.estado]?.label}</span>}
         </button>
       ))}

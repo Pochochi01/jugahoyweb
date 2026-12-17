@@ -112,10 +112,12 @@ async function saveConfig(clubId, anio, categoriaId, puntos, usuario) {
 
 // ── Puntos de torneos ───────────────────────────────────────────────────────
 /** Instancia máxima alcanzada por cada pareja de una categoría (zona … campeon). */
-async function calcularInstancias(torneo, cat, transaction) {
+/** @param {{categoria_id, genero}} d  división (categoría + género) */
+async function calcularInstancias(torneo, d, transaction) {
+  const division = { categoria_id: d.categoria_id, genero: d.genero || torneo.genero };
   const [partidos, parejas] = await Promise.all([
-    TorneoPartido.findAll({ where: { torneo_id: torneo.id, categoria_id: cat, es_bye: false }, include: [{ model: TorneoResultado, as: 'resultado' }], transaction }),
-    TorneoPareja.findAll({ where: { torneo_id: torneo.id, categoria_id: cat, zona_id: { [Op.ne]: null } }, include: [{ model: TorneoJugador, as: 'jugadores' }], transaction }),
+    TorneoPartido.findAll({ where: { torneo_id: torneo.id, ...division, es_bye: false }, include: [{ model: TorneoResultado, as: 'resultado' }], transaction }),
+    TorneoPareja.findAll({ where: { torneo_id: torneo.id, ...division, zona_id: { [Op.ne]: null } }, include: [{ model: TorneoJugador, as: 'jugadores' }], transaction }),
   ]);
   const instancia = new Map(parejas.map(p => [p.id, 'zona']));
   for (const m of partidos) {
@@ -160,16 +162,17 @@ async function calculatePlayerRanking(clubId, combinacion, { tipo, motivo, torne
 async function applyTournamentPoints(torneo, tc, transaction, { reemplazar = false, usuario } = {}) {
   if (torneo.tipo !== 'anual') return { aplicados: 0 };
   const cat = tc.categoria_id;
+  const genero = tc.genero || torneo.genero;   // la división (categoría + género) define la combinación del ranking
   const temporada = temporadaDe(torneo);
-  const ya = await RankingResultado.count({ where: { torneo_id: torneo.id, categoria_id: cat }, transaction });
+  const ya = await RankingResultado.count({ where: { torneo_id: torneo.id, categoria_id: cat, genero }, transaction });
   if (ya && !reemplazar) return { aplicados: 0, ya_procesado: true };
   const pts = await puntosPorInstancia(torneo.id_tenant, temporada, cat, transaction);
-  const { parejas, instancia } = await calcularInstancias(torneo, cat, transaction);
+  const { parejas, instancia } = await calcularInstancias(torneo, { categoria_id: cat, genero }, transaction);
   const tipo = reemplazar ? 'recalculo' : 'torneo';
   const afectados = new Map();
   if (reemplazar) {
-    for (const r of await RankingResultado.findAll({ where: { torneo_id: torneo.id, categoria_id: cat }, transaction })) afectados.set(r.jugador_id, r.genero);
-    await RankingResultado.destroy({ where: { torneo_id: torneo.id, categoria_id: cat }, transaction });
+    for (const r of await RankingResultado.findAll({ where: { torneo_id: torneo.id, categoria_id: cat, genero }, transaction })) afectados.set(r.jugador_id, r.genero);
+    await RankingResultado.destroy({ where: { torneo_id: torneo.id, categoria_id: cat, genero }, transaction });
   }
   const filas = [];
   for (const p of parejas) {
@@ -177,14 +180,14 @@ async function applyTournamentPoints(torneo, tc, transaction, { reemplazar = fal
     for (const j of p.jugadores) {
       const jugadorId = j.jugador_id || (await rk.upsertJugador(torneo.id_tenant, j, transaction)).id;
       if (!j.jugador_id) await j.update({ jugador_id: jugadorId }, { transaction });
-      filas.push({ id_tenant: torneo.id_tenant, torneo_id: torneo.id, categoria_id: cat, jugador_id: jugadorId, liga_id: torneo.liga_id, genero: torneo.genero, temporada, instancia: inst, puntos: pts[inst] || 0 });
-      afectados.set(jugadorId, torneo.genero);
+      filas.push({ id_tenant: torneo.id_tenant, torneo_id: torneo.id, categoria_id: cat, jugador_id: jugadorId, liga_id: torneo.liga_id, genero, temporada, instancia: inst, puntos: pts[inst] || 0 });
+      afectados.set(jugadorId, genero);
     }
   }
   await RankingResultado.bulkCreate(filas, { ignoreDuplicates: true, transaction });
-  for (const [jugador_id, genero] of afectados) {
+  for (const [jugador_id, generoJ] of afectados) {
     const inst = filas.find(f => f.jugador_id === jugador_id)?.instancia;
-    await calculatePlayerRanking(torneo.id_tenant, { jugador_id, liga_id: torneo.liga_id, categoria_id: cat, genero, temporada },
+    await calculatePlayerRanking(torneo.id_tenant, { jugador_id, liga_id: torneo.liga_id, categoria_id: cat, genero: generoJ, temporada },
       { tipo, motivo: `${torneo.nombre} (${rk.nombreCat(cat)}): ${inst || 'sin participación'}`, torneo_id: torneo.id, usuario }, transaction);
   }
   return { aplicados: filas.length };

@@ -22,7 +22,8 @@ export default function PlantelModal({ svc, torneo, pareja, permisos = {}, onClo
   const cargar = useCallback(() => svc.plantel(torneo.id, pareja.id).then(setData).catch(e => setMsg({ error: errMsg(e) })), [svc, torneo.id, pareja.id]);
   useEffect(() => { cargar(); }, [cargar]);
   const catPareja = pareja.categoria_id || torneo.categoria;
-  const generoDefault = torneo.genero === 'femenino' ? 'femenino' : 'masculino';
+  const generoDivision = pareja.genero || torneo.genero;   // división de la pareja (categoría + género)
+  const generoDefault = generoDivision === 'femenino' ? 'femenino' : 'masculino';
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
   const guardar = async (e) => {
@@ -93,7 +94,7 @@ export default function PlantelModal({ svc, torneo, pareja, permisos = {}, onClo
                     <option value="">—</option><option value="drive">Drive</option><option value="reves">Revés</option>
                   </select></label>
                 <label className="text-xs text-muted-foreground">Género
-                  <select className="input text-sm" value={form.genero} disabled={torneo.genero !== 'mixto'} onChange={e => set('genero', e.target.value)}>
+                  <select className="input text-sm" value={form.genero} disabled={generoDivision !== 'mixto'} onChange={e => set('genero', e.target.value)}>
                     <option value="masculino">Masculino</option><option value="femenino">Femenino</option>
                   </select></label>
                 <label className="text-xs text-muted-foreground sm:col-span-2">Observaciones<input className="input text-sm" maxLength={255} value={form.observaciones} onChange={e => set('observaciones', e.target.value)} /></label>

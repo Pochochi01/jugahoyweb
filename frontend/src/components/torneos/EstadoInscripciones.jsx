@@ -29,31 +29,31 @@ export default function EstadoInscripciones({ svc, torneo, categoria, onEstado }
 
   const cargar = useCallback(() => svc.estadoInscripciones(torneo.id).then((e) => {
     setEstado(e);
-    const c = e.categorias.find(x => x.categoria_id === Number(categoria)) || (e.categorias.length === 1 ? e.categorias[0] : null);
+    const c = e.categorias.find(x => (x.clave || String(x.categoria_id)) === String(categoria)) || (e.categorias.length === 1 ? e.categorias[0] : null);
     onEstado?.(Boolean(c?.inscripciones_cerradas));
   }).catch(() => setEstado(null)), [svc, torneo.id, categoria, onEstado]);
   useEffect(() => { cargar(); }, [cargar]);
 
   if (!estado) return null;
-  const cat = estado.categorias.find(x => x.categoria_id === Number(categoria)) || (estado.categorias.length === 1 ? estado.categorias[0] : null);
+  const cat = estado.categorias.find(x => (x.clave || String(x.categoria_id)) === String(categoria)) || (estado.categorias.length === 1 ? estado.categorias[0] : null);
   const cerrada = Boolean(cat?.inscripciones_cerradas);
 
   const confirmar = async () => {
     if (motivo.trim().length < 5) { setError('Escribí el motivo (mínimo 5 caracteres).'); return; }
     setEnviando(true); setError('');
     try {
-      await svc.reabrirInscripciones(torneo.id, { categoria_id: cat?.categoria_id, motivo: motivo.trim() });
+      await svc.reabrirInscripciones(torneo.id, { categoria_id: cat?.clave || cat?.categoria_id, motivo: motivo.trim() });
       setReabrir(false); setMotivo(''); cargar();
     } catch (e) { setError(errMsg(e)); } finally { setEnviando(false); }
   };
-  const verHistorial = () => svc.auditoriaInscripciones(torneo.id, cat ? { categoria_id: cat.categoria_id } : {}).then(setHistorial).catch(e => alert(errMsg(e)));
+  const verHistorial = () => svc.auditoriaInscripciones(torneo.id, cat ? { categoria_id: cat.clave || cat.categoria_id } : {}).then(setHistorial).catch(e => alert(errMsg(e)));
 
   return (
     <>
       <div className={`card py-3 flex flex-wrap items-center gap-3 ${cerrada ? 'border-amber-500/40 bg-amber-500/5' : ''}`}>
         {cerrada ? <Lock className="w-5 h-5 text-amber-400 shrink-0" /> : <Unlock className="w-5 h-5 text-emerald-400 shrink-0" />}
         <div className="flex-1 min-w-0">
-          <div className="font-semibold text-sm">{cerrada ? 'INSCRIPCIONES CERRADAS' : 'Inscripciones abiertas'}{cat && (torneo.categorias || []).length > 1 && ` · ${catNombre(cat.categoria_id)}`}</div>
+          <div className="font-semibold text-sm">{cerrada ? 'INSCRIPCIONES CERRADAS' : 'Inscripciones abiertas'}{cat && (torneo.categorias || []).length > 1 && ` · ${cat.nombre || catNombre(cat.categoria_id)}`}</div>
           <div className="text-xs text-muted-foreground">
             {cerrada
               ? 'Las zonas ya fueron generadas: no se agregan parejas ni se cambian integrantes. Se pueden corregir datos de contacto.'

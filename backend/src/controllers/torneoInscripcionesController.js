@@ -6,6 +6,7 @@
 const { Op } = require('sequelize');
 const { Torneo, TorneoPareja, TorneoJugador, TorneoTicket, TorneoZona, TorneoCategoria } = require('../models');
 const inscr = require('../services/torneos/inscripcionesService');
+const dv = require('../services/torneos/divisiones');
 const svc = require('../services/torneos/torneoService');
 const fx  = require('../services/torneos/fixtureService');
 const mp  = require('./torneoPagosController');
@@ -19,7 +20,7 @@ const send = (res, err) => res.status(err.status || 500).json({
 const autor = (req) => (req.user
   ? { id: req.user.id, nombre: `${req.user.nombre || ''} ${req.user.apellido || ''}`.trim() || req.user.email }
   : { id: null, nombre: req.organizador ? `Organizador ${req.organizador.nombre || req.organizador.usuario || req.organizador.id}` : null });
-const tcDe = (torneo, pareja) => TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: pareja.categoria_id || torneo.categoria } });
+const tcDe = (torneo, pareja) => TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: pareja.categoria_id || torneo.categoria, genero: pareja.genero || torneo.genero } });
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // ── Panel ─────────────────────────────────────────────────────
@@ -27,7 +28,11 @@ async function list(req, res) {
   try {
     const where = { torneo_id: req.torneo.id };
     if (req.query.estado_pago) where.estado_pago = req.query.estado_pago;
-    if (req.query.categoria_id) where.categoria_id = Number(req.query.categoria_id);
+    // Filtros por división: categoria_id = "5:femenino" (o "5"), y/o genero
+    const pedido = dv.parseClave(req.query.categoria_id);
+    if (pedido?.categoria_id) where.categoria_id = pedido.categoria_id;
+    const genero = pedido?.genero || req.query.genero;
+    if (genero) where.genero = genero;
     const parejas = await TorneoPareja.findAll({
       where,
       include: [
@@ -43,8 +48,10 @@ async function list(req, res) {
       const porCat = new Map();
       for (const p of parejas) {
         const cat = p.categoria_id || req.torneo.categoria;
-        if (!porCat.has(cat)) porCat.set(cat, await svc.puntosRanking(req.torneo, cat));
-        p.setDataValue('puntos_ranking', p.jugadores.reduce((a, j) => a + (porCat.get(cat).get(j.dni) || 0), 0));
+        const gen = p.genero || req.torneo.genero;
+        const k = dv.clave(cat, gen);
+        if (!porCat.has(k)) porCat.set(k, await svc.puntosRanking(req.torneo, cat, gen));
+        p.setDataValue('puntos_ranking', p.jugadores.reduce((a, j) => a + (porCat.get(k).get(j.dni) || 0), 0));
       }
     }
     res.json({
@@ -117,7 +124,7 @@ async function update(req, res) {
     }
     await pareja.reload();
     await inscr.auditar(req.torneo, {
-      categoria_id: pareja.categoria_id, pareja_id: pareja.id, accion: 'inscripcion_modificada',
+      categoria_id: pareja.categoria_id, genero: pareja.genero, pareja_id: pareja.id, accion: 'inscripcion_modificada',
       detalle: { antes, despues: foto(pareja.jugadores), horarios: Boolean(req.body.horarios_preferidos) }, usuario: autor(req),
     });
     res.json(pareja);
@@ -161,7 +168,7 @@ async function setPago(req, res) {
       await pareja.update({ estado_pago });
     }
     if (['cancelado', 'reembolsado'].includes(estado_pago)) {
-      await inscr.auditar(req.torneo, { categoria_id: pareja.categoria_id, pareja_id: pareja.id, accion: 'inscripcion_eliminada', detalle: { estado_pago, jugadores: pareja.jugadores.map(j => ({ nombre: j.nombre, dni: j.dni })) }, usuario: autor(req) });
+      await inscr.auditar(req.torneo, { categoria_id: pareja.categoria_id, genero: pareja.genero, pareja_id: pareja.id, accion: 'inscripcion_eliminada', detalle: { estado_pago, jugadores: pareja.jugadores.map(j => ({ nombre: j.nombre, dni: j.dni })) }, usuario: autor(req) });
     }
     res.json(await pareja.reload());
   } catch (err) { send(res, err); }
@@ -205,11 +212,11 @@ async function buscarJugadores(req, res) {
 /** GET /torneos/:torneoId/inscripciones/estado — abiertas / cerradas por categoría y si el usuario puede reabrir. */
 async function estadoInscripciones(req, res) {
   try {
-    const cats = await TorneoCategoria.findAll({ where: { torneo_id: req.torneo.id }, order: [['categoria_id', 'DESC']] });
+    const cats = await svc.categoriasDe(req.torneo);
     res.json({
       puede_reabrir: inscr.puedeReabrir(req),
       cerradas: cats.length > 0 && cats.every(c => c.inscripciones_cerradas),
-      categorias: cats.map(c => ({ categoria_id: c.categoria_id, estado: c.estado, inscripciones_cerradas: Boolean(c.inscripciones_cerradas) })),
+      categorias: cats.map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDivision(c.categoria_id, c.genero), estado: c.estado, inscripciones_cerradas: Boolean(c.inscripciones_cerradas) })),
     });
   } catch (err) { send(res, err); }
 }
