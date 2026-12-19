@@ -47,3 +47,14 @@ Se evalúa por torneo y por división (`categoria_id` + `genero`); nunca por el 
 - `services/torneosService.js`.
 
 **Test:** `npm run test:torneos:visibilidad`.
+
+## Corrección: categoría × género
+El conteo y la regla ya eran por división (torneo + `categoria_id` + `genero`). El problema era que varios lugares rearmaban las divisiones como "todas las categorías × todos los géneros" y anunciaban combinaciones ocultas.
+
+**Errores corregidos**
+- **Resumen del torneo** (panel, listado del dashboard y páginas públicas): mostraba "8va · Masculino · Femenino". Ahora `divisionesTexto(t)` arma el texto desde las divisiones reales y visibles, por ejemplo "8va Femenino / Mixto · 7ma Masculino".
+- **API pública:** `generos` incluía todos los géneros habilitados. Ahora incluye solo los que tienen alguna división visible.
+- **Filtro de género en Inscripciones (panel):** ofrecía todos los géneros del torneo. Ahora ofrece solo los de las divisiones listadas.
+- **Portal del jugador:** la excepción "es mi categoría" comparaba solo `categoria_id`. Ahora compara categoría y género de la pareja.
+
+**Test:** `npm run test:torneos:visibilidad:genero` (21/21).

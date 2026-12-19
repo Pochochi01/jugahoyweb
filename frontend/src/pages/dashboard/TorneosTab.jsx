@@ -8,7 +8,7 @@ import { torneosStaff } from '../../services/torneosService';
 import TorneoManager from '../../components/torneos/TorneoManager';
 import TorneoForm from '../../components/torneos/TorneoForm';
 import { useAuth } from '../../context/AuthContext';
-import { ESTADO_TORNEO, GENEROS, catsTexto, generosTexto, fechaCorta, errMsg } from '../../utils/torneos';
+import { ESTADO_TORNEO, GENEROS, catsTexto, generosTexto, divisionesTexto, fechaCorta, errMsg } from '../../utils/torneos';
 
 /**
  * Tab "Torneos Pádel" del panel del club. Exclusivo de pádel: solo aparece en
@@ -72,7 +72,7 @@ export function ListaTorneos({ svc, onOpen }) {
               <span className="font-semibold">{t.nombre}</span>
               <span className={ESTADO_TORNEO[t.estado].cls}>{ESTADO_TORNEO[t.estado].label}</span>
             </div>
-            <div className="text-xs text-muted-foreground">{t.liga?.nombre && <span className="font-medium text-foreground">{t.liga.nombre} · </span>}{t.tipo === 'anual' ? 'Anual · ' : ''}{catsTexto(t)} · {generosTexto(t)} · {fechaCorta(t.fecha_inicio)} → {fechaCorta(t.fecha_fin)}</div>
+            <div className="text-xs text-muted-foreground">{t.liga?.nombre && <span className="font-medium text-foreground">{t.liga.nombre} · </span>}{t.tipo === 'anual' ? 'Anual · ' : ''}{divisionesTexto(t)} · {fechaCorta(t.fecha_inicio)} → {fechaCorta(t.fecha_fin)}</div>
             <div className="text-xs">{t.inscriptas}/{t.cupo_parejas} parejas · {t.pagadas} pagadas</div>
           </button>
         ))}

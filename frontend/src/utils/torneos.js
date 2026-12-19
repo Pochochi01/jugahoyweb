@@ -114,6 +114,20 @@ export const divNombre = (torneo, clave) => {
 export const catNombreTorneo = (t, c) => (t?.categorias || []).find(x => Number(x.categoria_id) === Number(c) && x.nombre_personalizado)?.nombre_personalizado || catNombre(Number(c));
 /** "8va · 7ma · 5ta" (con los nombres personalizados del torneo) */
 export const catsTexto = (t) => categoriasDe(t).map(c => catNombreTorneo(t, c)).join(' · ');
+/**
+ * Divisiones REALES del torneo (categoría + género), sin las ocultas (< 3 inscripciones con la inscripción
+ * cerrada). Nunca combina categorías × géneros: "8va Femenino · 7ma Masculino · 6ta Femenino / Masculino".
+ * Torneos sin divisiones cargadas (anteriores): "8va · 7ma · Masculino".
+ */
+export const divisionesTexto = (t) => {
+  const divs = (t?.categorias || []).filter(c => !c.oculta);
+  if (!t?.categorias?.length) return [catsTexto(t), generosTexto(t)].filter(Boolean).join(' · ');
+  if (!divs.length) return 'Sin categorías con 3 o más inscripciones';
+  const porCat = new Map();
+  for (const d of divs) porCat.set(d.categoria_id, [...(porCat.get(d.categoria_id) || []), d.genero]);
+  const orden = Object.keys(GENEROS);
+  return [...porCat].map(([c, gs]) => `${catNombreTorneo(t, c)} ${gs.sort((a, b) => orden.indexOf(a) - orden.indexOf(b)).map(g => GENEROS[g] || g).join(' / ')}`).join(' · ');
+};
 /** Límite y validación del nombre personalizado (el backend valida lo mismo). */
 export const NOMBRE_CAT_MAX = 30;
 export const nombreCatValido = (s) => /^[\p{L}\p{N} .,:;'"()+\-#/&ºª°!?]+$/u.test(s);

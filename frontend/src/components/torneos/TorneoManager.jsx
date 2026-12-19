@@ -22,7 +22,7 @@ import * as fmtP from '../../utils/formatoPartido';
 import { uploadUrl } from '../../services/torneosService';
 import {
   ESTADO_TORNEO, ESTADO_PAGO, GENEROS, TIPO_TORNEO, catLabel, money, fechaCorta, nombrePareja, errMsg, RONDA_LABEL, diasTorneo,
-  catNombre, catNombreTorneo, catsTexto, generosTexto, claveDivision, divNombre, GENEROS as GEN_LABEL,
+  catNombre, catNombreTorneo, catsTexto, generosTexto, divisionesTexto, claveDivision, divNombre, GENEROS as GEN_LABEL,
 } from '../../utils/torneos';
 
 const SECCIONES = [
@@ -95,7 +95,7 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
             <span className="badge-blue">{TIPO_TORNEO[torneo.tipo]?.label}</span>
             {fmtP.esRelampago(torneo) && <span className="badge-yellow">{fmtP.nombreFormato(torneo.formato)}</span>}
             {torneo.liga && <span className="badge-neutral">{torneo.liga.nombre}</span>}
-            <span>{catsTexto(torneo)} · {generosTexto(torneo)}</span>
+            <span>{divisionesTexto(torneo)}</span>
             <span>{fechaCorta(torneo.fecha_inicio)} → {fechaCorta(torneo.fecha_fin)}</span>
           </div>
         </div>
@@ -313,7 +313,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
               </select>
               <select className="input !w-auto text-sm" value={filtroGen} onChange={e => setFiltroGen(e.target.value)} aria-label="Filtrar por género">
                 <option value="">Todos los géneros</option>
-                {(torneo.generos || [torneo.genero]).map(g => <option key={g} value={g}>{GEN_LABEL[g]}</option>)}
+                {Object.keys(GEN_LABEL).filter(g => (torneo.categorias || []).some(c => c.genero === g) || (!torneo.categorias?.length && g === torneo.genero)).map(g => <option key={g} value={g}>{GEN_LABEL[g]}</option>)}
               </select>
             </>
           )}

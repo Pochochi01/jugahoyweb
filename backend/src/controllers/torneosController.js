@@ -100,7 +100,9 @@ async function conCategorias(torneos, { publico = false } = {}) {
   const out = lista.map(t => ({
     ...(t.toJSON ? t.toJSON() : t),
     liga: ligas.find(l => l.id === t.liga_id) || null,
-    generos: dv.generosDe(t),
+    // Público: solo los géneros que tienen alguna división visible (8va Femenino visible y 8va Masculino
+    // oculta → no se anuncia "Masculino"). El panel recibe los habilitados (los usa el formulario).
+    generos: publico ? dv.generosDe(t).filter(g => cats.some(c => c.torneo_id === t.id && c.genero === g && !visibilidad.campos(vis, c).oculta)) : dv.generosDe(t),
     // Divisiones (categoría × género); `clave` = "5:femenino" (la usan las pantallas y la API)
     categorias: cats.filter(c => c.torneo_id === t.id && !(publico && visibilidad.campos(vis, c).oculta)).map(c => ({
       ...visibilidad.campos(vis, c),

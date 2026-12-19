@@ -186,6 +186,10 @@ async function serialTorneos(torneos, v) {
     Complex.findAll({ where: { id: [...new Set(torneos.map(t => t.id_tenant))] }, attributes: ['id', 'nombre', 'ciudad'], raw: true }),
   ]);
   const vis = await visibilidad.calcular(torneos, cats);
+  // División propia (categoría + GÉNERO de la pareja): siempre visible para el jugador, aunque tenga < 3
+  const misParejas = new Map((await TorneoPareja.findAll({ where: { id: v.idx.filter(r => ids.includes(r.tournament_id)).map(r => r.pareja_id).filter(Boolean) }, attributes: ['id', 'torneo_id', 'categoria_id', 'genero'], raw: true }))
+    .map(p => [p.torneo_id, p]));
+  const esMia = (t, c) => { const p = misParejas.get(t.id); return Boolean(p) && (p.categoria_id || t.categoria) === c.categoria_id && (p.genero || t.genero) === c.genero; };
   return torneos.map(t => {
     const mia = v.idx.find(r => r.tournament_id === t.id);
     return {
@@ -193,7 +197,7 @@ async function serialTorneos(torneos, v) {
       liga: ligas.find(l => l.id === t.liga_id) || null,
       club: clubs.find(c => c.id === t.id_tenant) || null,
       generos: dv.generosDe(t),
-      categorias: cats.filter(c => c.torneo_id === t.id && (!visibilidad.campos(vis, c).oculta || c.categoria_id === mia?.categoria_id)).map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), estado: c.estado })),
+      categorias: cats.filter(c => c.torneo_id === t.id && (!visibilidad.campos(vis, c).oculta || esMia(t, c))).map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), estado: c.estado })),
       participa: Boolean(mia), mi_categoria_id: mia?.categoria_id ?? null,
     };
   });
