@@ -99,7 +99,7 @@ async function conCategorias(torneos) {
     generos: dv.generosDe(t),
     // Divisiones (categoría × género); `clave` = "5:femenino" (la usan las pantallas y la API)
     categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({
-      clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDivision(c.categoria_id, c.genero), categoria_nombre: rk.nombreCat(c.categoria_id),
+      clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), categoria_nombre: dv.categoriaNombreDe(c), categoria_original: rk.nombreCat(c.categoria_id), nombre_personalizado: c.nombre_personalizado || null,
       estado: c.estado, puntos_asignados: !!c.puntos_asignados, inscripciones_cerradas: !!c.inscripciones_cerradas,
     })),
   }));
@@ -121,8 +121,8 @@ async function guardarDivisiones(torneo, categorias, generos, transaction) {
   const conflictos = [];
   for (const c of quitar) {
     const n = await TorneoPareja.count({ where: { torneo_id: torneo.id, ...dv.div(c) }, transaction });
-    if (n) conflictos.push(`${dv.nombreDivision(c.categoria_id, c.genero)} tiene ${n} pareja(s) inscripta(s)`);
-    else if (c.estado !== 'pendiente') conflictos.push(`${dv.nombreDivision(c.categoria_id, c.genero)} ya armó su fixture`);
+    if (n) conflictos.push(`${dv.nombreDe(c)} tiene ${n} pareja(s) inscripta(s)`);
+    else if (c.estado !== 'pendiente') conflictos.push(`${dv.nombreDe(c)} ya armó su fixture`);
   }
   if (conflictos.length) {
     throw Object.assign(new Error(`No se puede deshabilitar: ${conflictos.join('; ')}. Dá de baja o pasá esas inscripciones a otra división, o mantené la división habilitada.`), { status: 409, conflictos });
@@ -131,6 +131,35 @@ async function guardarDivisiones(torneo, categorias, generos, transaction) {
   if (agregar.length) await TorneoCategoria.bulkCreate(agregar.map(d => ({ torneo_id: torneo.id, categoria_id: d.categoria_id, genero: d.genero, estado: 'pendiente' })), { transaction });
   // categoria = principal (compatibilidad: mensajes, listados viejos)
   await torneo.update({ categoria: Math.max(...categorias) }, { transaction });
+}
+
+/**
+ * Nombres personalizados de las categorías (SOLO modalidades relámpago; solo visual).
+ * body.nombres_categorias = { "8": "SUMA 15", "7": "" } → "" o null restaura el nombre original.
+ * Se aplica a todas las divisiones (géneros) de esa categoría en ESTE torneo; el catálogo no se toca.
+ * Si el torneo no es relámpago se limpian (las otras modalidades muestran siempre el nombre original).
+ */
+function validarNombres(body, categoriasTorneo) {
+  const v = body.nombres_categorias;
+  if (v === undefined) return undefined;
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw Object.assign(new Error('nombres_categorias inválido.'), { status: 400 });
+  const out = {};
+  for (const [k, nombre] of Object.entries(v)) {
+    const cat = Number(k);
+    if (!categoriasTorneo.includes(cat)) throw Object.assign(new Error(`La categoría ${rk.nombreCat(cat) || k} no pertenece a este torneo.`), { status: 400 });
+    out[cat] = dv.normalizarNombre(nombre, cat);
+  }
+  return out;
+}
+async function guardarNombres(torneo, nombres, transaction) {
+  if (!fmt.esRelampago(torneo)) {
+    await TorneoCategoria.update({ nombre_personalizado: null }, { where: { torneo_id: torneo.id }, transaction });
+    return;
+  }
+  if (!nombres) return;
+  for (const [cat, nombre] of Object.entries(nombres)) {
+    await TorneoCategoria.update({ nombre_personalizado: nombre }, { where: { torneo_id: torneo.id, categoria_id: Number(cat) }, transaction });
+  }
 }
 
 /** ¿El club tiene canchas activas del deporte? (sin deporte: de cualquiera) */
@@ -177,6 +206,7 @@ async function create(req, res) {
     const torneo = await sequelize.transaction(async (t) => {
       const nuevo = await Torneo.create({ ...data, categoria: Math.max(...categorias), liga_id: liga.id, id_tenant: req.clubId, estado: 'borrador' }, { transaction: t });
       await guardarDivisiones(nuevo, categorias, dv.generosDe(nuevo), t);
+      await guardarNombres(nuevo, validarNombres(req.body, categorias), t);
       return nuevo;
     });
     console.log(`[torneos] torneo ${torneo.id} creado · liga "${liga.nombre}" · categorías ${categorias.map(rk.nombreCat).join(', ')} · géneros ${dv.generosDe(torneo).join(', ')}`);
@@ -240,6 +270,14 @@ async function update(req, res) {
         const cats = categorias || [...new Set((await TorneoCategoria.findAll({ where: { torneo_id: t.id }, attributes: ['categoria_id'], transaction: tx })).map(c => c.categoria_id))];
         await guardarDivisiones(t, cats, dv.generosDe(t), tx);
       }
+      const catsTorneo = categorias || [...new Set((await TorneoCategoria.findAll({ where: { torneo_id: t.id }, attributes: ['categoria_id'], transaction: tx })).map(c => c.categoria_id))];
+      const nombres = validarNombres(req.body, catsTorneo);
+      if (nombres) {
+        const antes = await TorneoCategoria.findAll({ where: { torneo_id: t.id }, attributes: ['categoria_id', 'nombre_personalizado'], raw: true, transaction: tx });
+        const cambios = Object.entries(nombres).filter(([c, n]) => antes.some(a => a.categoria_id === Number(c) && (a.nombre_personalizado || null) !== n));
+        if (cambios.length) console.log(`[torneos] torneo ${t.id} · nombres de categoría: ${cambios.map(([c, n]) => `${rk.nombreCat(Number(c))} → ${n || '(original)'}`).join(', ')} · ${autor(req).nombre || (req.organizador ? `organizador ${req.organizador.id}` : "?")}`);
+      }
+      await guardarNombres(t, nombres, tx);
     });
     res.json({ ...(await conCategorias(t)), ...(aviso && { aviso }) });
   } catch (err) { send(res, err); }

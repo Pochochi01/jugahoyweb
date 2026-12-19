@@ -83,13 +83,13 @@ async function resolverCategoria(torneo, categoriaId, transaction) {
   const pedido = dv.parseClave(categoriaId);
   if (!pedido) {
     if (cats.length === 1) return cats[0];
-    throw httpError(400, `Indicá la categoría y el género: el torneo juega ${cats.map(c => dv.nombreDivision(c.categoria_id, c.genero)).join(', ')}.`);
+    throw httpError(400, `Indicá la categoría y el género: el torneo juega ${cats.map(c => dv.nombreDe(c)).join(', ')}.`);
   }
   const deCat = cats.filter(c => c.categoria_id === pedido.categoria_id);
   if (!deCat.length) throw httpError(400, `El torneo no juega la categoría ${rk.nombreCat(pedido.categoria_id)}.`);
   if (pedido.genero) {
     const tc = deCat.find(c => c.genero === pedido.genero);
-    if (!tc) throw httpError(400, `El torneo no habilita ${dv.nombreDivision(pedido.categoria_id, pedido.genero)} (habilitado: ${deCat.map(c => dv.nombreDivision(c.categoria_id, c.genero)).join(', ')}).`);
+    if (!tc) throw httpError(400, `El torneo no habilita ${dv.nombreDivision(pedido.categoria_id, pedido.genero)} (habilitado: ${deCat.map(c => dv.nombreDe(c)).join(', ')}).`);
     return tc;
   }
   if (deCat.length === 1) return deCat[0];
@@ -129,7 +129,7 @@ async function inscribirPareja(torneo, data, opts = {}) {
   if (jugadores.length !== 2) throw httpError(400, 'Una pareja son exactamente 2 jugadores.');
   // División (categoría + género) en la que juega la pareja: debe estar habilitada en el torneo
   const tc = await resolverCategoria(torneo, data.genero ? dv.clave(data.categoria_id, data.genero) : data.categoria_id);
-  if (tc.estado !== 'pendiente' && !opts.porOrganizador) throw httpError(409, `${dv.nombreDivision(tc.categoria_id, tc.genero)} ya armó su fixture.`);
+  if (tc.estado !== 'pendiente' && !opts.porOrganizador) throw httpError(409, `${dv.nombreDe(tc)} ya armó su fixture.`);
   const catTorneo = tc.categoria_id;
   inscr.asegurarAbiertas(tc);
 
@@ -415,7 +415,7 @@ async function prepararSiembra(torneo, { categoria_id, incluirPendientes = false
     include: [{ model: TorneoJugador, as: 'jugadores' }],
     order: [['id', 'ASC']],
   });
-  if (parejas.length < 2) throw httpError(409, `${dv.nombreDivision(cat, tc.genero)}: se necesitan al menos 2 parejas ${incluirPendientes ? 'inscriptas' : 'pagadas'}.`);
+  if (parejas.length < 2) throw httpError(409, `${dv.nombreDe(tc)}: se necesitan al menos 2 parejas ${incluirPendientes ? 'inscriptas' : 'pagadas'}.`);
   if (fmt.esZonaUnica(torneo) && parejas.length < 3) throw httpError(409, `${rk.nombreCat(cat)}: la Zona Única necesita al menos 3 parejas ${incluirPendientes ? 'inscriptas' : 'pagadas'} (los 2 primeros juegan la final).`);
 
   // Inscripciones inteligentes: duplicados (DNI, email, teléfono, jugador), parejas completas y datos obligatorios
@@ -668,7 +668,7 @@ async function asignarPuntosAnuales(torneo, tc, transaction) {
   await tc.update({ puntos_asignados: true }, { transaction });
   const pendientes = await TorneoCategoria.count({ where: { torneo_id: torneo.id, puntos_asignados: false }, transaction });
   if (!pendientes) await torneo.update({ puntos_asignados: true }, { transaction });
-  console.log(`[torneos] puntos anuales asignados · torneo ${torneo.id} · ${dv.nombreDivision(tc.categoria_id, tc.genero)} · liga ${torneo.liga_id} · ${r.aplicados} jugador(es)${r.ya_procesado ? ' (ya procesado: sin cambios)' : ''}`);
+  console.log(`[torneos] puntos anuales asignados · torneo ${torneo.id} · ${dv.nombreDe(tc)} · liga ${torneo.liga_id} · ${r.aplicados} jugador(es)${r.ya_procesado ? ' (ya procesado: sin cambios)' : ''}`);
 }
 
 // ── Tablas ────────────────────────────────────────────────────
@@ -889,7 +889,7 @@ async function borrarLlave(torneo, categoriaId, { usuario = {} } = {}) {
 async function generarLlave(torneo, { categoria_id, forzar = false, notificar = true } = {}) {
   const tc = await resolverCategoria(torneo, categoria_id);
   const cat = tc.categoria_id;
-  if (tc.estado !== 'zonas') throw httpError(409, `La llave de ${dv.nombreDivision(cat, tc.genero)} se genera al terminar su fase de zonas.`);
+  if (tc.estado !== 'zonas') throw httpError(409, `La llave de ${dv.nombreDe(tc)} se genera al terminar su fase de zonas.`);
   const zonas = await tablasDeZonas(torneo, false, tc);
   if (zonas.length === 0) throw httpError(409, 'Primero armá las zonas.');
   if (!forzar && zonas.some(z => !z.completa)) throw httpError(409, 'Faltan resultados de zona.');
@@ -1473,7 +1473,7 @@ async function programarPrevista(torneo, categoriaId, clave, datos = {}, { usuar
   if (otro) throw httpError(409, 'Ese horario ya está fijado para otro partido de la llave.');
   const fila = { torneo_id: torneo.id, ...dv.div(tc), clave, field_id: fieldId, fecha, hora, motivo: motivo ? String(motivo).trim().slice(0, 255) || null : null, usuario_id: usuario.id || null, usuario: usuario.nombre || null };
   if (actual) await actual.update(fila); else await TorneoLlaveProgramacion.create(fila);
-  console.log(`[torneos] llave de referencia · torneo ${torneo.id} · ${dv.nombreDivision(tc.categoria_id, tc.genero)} · ${clave} fijado ${fecha} ${hora} cancha ${fieldId} · ${usuario.nombre || '?'}`);
+  console.log(`[torneos] llave de referencia · torneo ${torneo.id} · ${dv.nombreDe(tc)} · ${clave} fijado ${fecha} ${hora} cancha ${fieldId} · ${usuario.nombre || '?'}`);
   return { clave, automatico: false, fecha, hora, field_id: fieldId };
 }
 
@@ -1551,7 +1551,7 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
     categoria_id: cat, genero: elegida?.genero || null, division: dv.claveDe(elegida),
     // Divisiones (categoría × género); `clave` es la que usan las pantallas y la API ("5:femenino")
     categorias: cats.map(c => ({
-      clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDivision(c.categoria_id, c.genero), categoria_nombre: rk.nombreCat(c.categoria_id),
+      clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), categoria_nombre: dv.categoriaNombreDe(c), categoria_original: rk.nombreCat(c.categoria_id), nombre_personalizado: c.nombre_personalizado || null,
       estado: c.estado, puntos_asignados: c.puntos_asignados, inscripciones_cerradas: Boolean(c.inscripciones_cerradas),
       llave_inicio_fecha: c.llave_inicio_fecha, llave_inicio_hora: c.llave_inicio_hora,
       semis_fecha: c.semis_fecha, semis_hora: c.semis_hora, final_fecha: c.final_fecha, final_hora: c.final_hora,

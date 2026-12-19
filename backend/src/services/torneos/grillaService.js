@@ -62,6 +62,9 @@ const absDe = (torneo) => {
 async function grilla(torneo) {
   const canchas = await canchasDe(torneo);
   const partidos = await m.TorneoPartido.findAll({ where: { torneo_id: torneo.id, es_bye: false }, include: incluir });
+  // Nombre visible de cada división (respeta el nombre personalizado del torneo relámpago)
+  const personalizados = new Map((await m.TorneoCategoria.findAll({ where: { torneo_id: torneo.id }, attributes: ['categoria_id', 'genero', 'nombre_personalizado'], raw: true }))
+    .map(c => [dv.claveDe(c), c.nombre_personalizado]));
   // Canchas que ya no están cedidas pero tienen partidos: se muestran igual (marcadas)
   const extra = [...new Set(partidos.map(p => p.field_id).filter(id => id && !canchas.some(c => c.field_id === id)))];
   if (extra.length) {
@@ -97,7 +100,7 @@ async function grilla(torneo) {
       field_id: p.field_id, cancha: canchas.find(c => c.field_id === p.field_id)?.nombre || null, fecha: p.fecha, hora: p.hora,
       orden: p.fecha && p.hora ? claves.indexOf(`${p.fecha} ${p.hora}`) + 1 : null,
       pareja1: par(p.pareja1), pareja2: par(p.pareja2),
-      division: dv.nombreDivision(p.categoria_id || torneo.categoria, p.genero || torneo.genero), division_clave: dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero),
+      division: dv.nombreDivision(p.categoria_id || torneo.categoria, p.genero || torneo.genero, personalizados.get(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero))), division_clave: dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero),
       instancia: p.ronda === 'zona' ? `${p.zona?.nombre || 'Zona'} · P${p.orden}` : RONDA[p.ronda] || p.ronda,
       iniciado_at: p.iniciado_at,
       // Bloqueado para intercambiar: finalizado o en curso

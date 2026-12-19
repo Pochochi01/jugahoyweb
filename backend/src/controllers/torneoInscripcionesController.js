@@ -216,7 +216,7 @@ async function estadoInscripciones(req, res) {
     res.json({
       puede_reabrir: inscr.puedeReabrir(req),
       cerradas: cats.length > 0 && cats.every(c => c.inscripciones_cerradas),
-      categorias: cats.map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDivision(c.categoria_id, c.genero), estado: c.estado, inscripciones_cerradas: Boolean(c.inscripciones_cerradas) })),
+      categorias: cats.map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), estado: c.estado, inscripciones_cerradas: Boolean(c.inscripciones_cerradas) })),
     });
   } catch (err) { send(res, err); }
 }

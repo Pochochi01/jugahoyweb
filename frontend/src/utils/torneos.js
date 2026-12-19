@@ -110,8 +110,13 @@ export const divNombre = (torneo, clave) => {
   const [cat, gen] = String(clave || '').split(':');
   return `${catNombre(Number(cat))}${gen ? ` ${GENEROS[gen] || gen}` : ''}`;
 };
-/** "8va · 7ma · 5ta" */
-export const catsTexto = (t) => categoriasDe(t).map(catNombre).join(' · ');
+/** Nombre de la categoría dentro del torneo: el personalizado (relámpago, ej. "SUMA 15") o el del catálogo. */
+export const catNombreTorneo = (t, c) => (t?.categorias || []).find(x => Number(x.categoria_id) === Number(c) && x.nombre_personalizado)?.nombre_personalizado || catNombre(Number(c));
+/** "8va · 7ma · 5ta" (con los nombres personalizados del torneo) */
+export const catsTexto = (t) => categoriasDe(t).map(c => catNombreTorneo(t, c)).join(' · ');
+/** Límite y validación del nombre personalizado (el backend valida lo mismo). */
+export const NOMBRE_CAT_MAX = 30;
+export const nombreCatValido = (s) => /^[\p{L}\p{N} .,:;'"()+\-#/&ºª°!?]+$/u.test(s);
 export const ESTADO_CATEGORIA = {
   pendiente:  { label: 'Sin fixture', cls: 'badge-neutral' },
   zonas:      { label: 'Zonas',       cls: 'badge-blue' },

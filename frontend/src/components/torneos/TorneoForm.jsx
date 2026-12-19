@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { GENEROS, TIPO_TORNEO, errMsg, categoriasDe, generosDe } from '../../utils/torneos';
-import { CategoriasMultiSelect } from './CategoriasSelect';
+import { CategoriasMultiSelect, NombresCategorias } from './CategoriasSelect';
 import FormatoRelampago from './FormatoRelampago';
 import FormatoZonaUnica from './FormatoZonaUnica';
 import * as fmt from '../../utils/formatoPartido';
@@ -28,7 +28,9 @@ const Campo = ({ label, children }) => (
  * `svc` (torneosStaff) se usa para cargar las ligas del club.
  */
 export default function TorneoForm({ initial, onSave, onCancel, bloqueado = false, svc }) {
-  const [f, setF] = useState(() => ({ ...INICIAL, ...initial, deporte: 'padel', liga_id: initial?.liga_id || '', categorias: categoriasDe(initial), generos: initial ? generosDe(initial) : ['masculino'] }));
+  const [f, setF] = useState(() => ({ ...INICIAL, ...initial, deporte: 'padel', liga_id: initial?.liga_id || '', categorias: categoriasDe(initial), generos: initial ? generosDe(initial) : ['masculino'],
+    // Nombres personalizados (solo relámpago): { 8: 'SUMA 15' }. Torneo nuevo = nombres del catálogo.
+    nombres: Object.fromEntries((initial?.categorias || []).filter(c => c.nombre_personalizado).map(c => [c.categoria_id, c.nombre_personalizado])) }));
   // Géneros con inscriptos: no se pueden destildar sin resolver esas inscripciones (el backend lo valida igual)
   const generosConFixture = (initial?.categorias || []).filter(c => c.estado && c.estado !== 'pendiente').map(c => c.genero);
   const toggleGenero = (g) => setF(x => ({ ...x, generos: x.generos.includes(g) ? x.generos.filter(y => y !== g) : [...x.generos, g] }));
@@ -47,8 +49,9 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
     if (!f.categorias.length) return setError('Elegí al menos una categoría.');
     if (!f.generos?.length) return setError('Seleccioná al menos un género (Masculino, Femenino o Mixto).');
     setSaving(true); setError('');
-    const { liga, ...datos } = f;   // liga (objeto) viene del backend; se envía liga_id
+    const { liga, nombres, ...datos } = f;   // liga (objeto) viene del backend; se envía liga_id
     if (!fmt.esRelampago(datos)) delete datos.formato_partidos;
+    else datos.nombres_categorias = Object.fromEntries(f.categorias.map(c => [c, nombres[c] || '']));
     try { await onSave({ ...datos, liga_id: Number(f.liga_id), categorias: f.categorias, deporte: 'padel' }); } catch (err) { setError(errMsg(err)); } finally { setSaving(false); }
   };
 
@@ -64,6 +67,9 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
         <Campo label="Categorías *">
           <CategoriasMultiSelect value={f.categorias} onChange={v => set('categorias', v)} bloqueadas={bloqueadas} />
         </Campo>
+        {fmt.esRelampago(f) && f.categorias.length > 0 && (
+          <div className="md:col-span-2"><NombresCategorias categorias={f.categorias} value={f.nombres} onChange={v => set('nombres', v)} /></div>
+        )}
         <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
           <Campo label="Nombre del torneo"><input className="input" value={f.nombre} onChange={e => set('nombre', e.target.value)} required /></Campo>
           <span className="badge-green mb-2.5" title="Los torneos son exclusivos de pádel">Pádel</span>

@@ -27,6 +27,8 @@ const TorneoCategoria = sequelize.define('TorneoCategoria', {
   categoria_id: { type: T.TINYINT, allowNull: false },
   // División = categoría + género (único por torneo)
   genero: { type: T.ENUM('masculino', 'femenino', 'mixto'), allowNull: false, defaultValue: 'masculino' },
+  // Nombre visible SOLO en este torneo (relámpago), ej. 8va → "SUMA 15". NULL = nombre del catálogo.
+  nombre_personalizado: { type: T.STRING(30), allowNull: true },
   estado: { type: T.ENUM('pendiente', 'zonas', 'llaves', 'finalizado'), defaultValue: 'pendiente' },
   puntos_asignados: { type: T.BOOLEAN, defaultValue: false },
   // Se activa al armar zonas; solo admin general / del club / organizador reabren (auditado)

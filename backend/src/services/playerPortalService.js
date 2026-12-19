@@ -191,7 +191,7 @@ async function serialTorneos(torneos, v) {
       liga: ligas.find(l => l.id === t.liga_id) || null,
       club: clubs.find(c => c.id === t.id_tenant) || null,
       generos: dv.generosDe(t),
-      categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDivision(c.categoria_id, c.genero), estado: c.estado })),
+      categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), estado: c.estado })),
       participa: Boolean(mia), mi_categoria_id: mia?.categoria_id ?? null,
     };
   });

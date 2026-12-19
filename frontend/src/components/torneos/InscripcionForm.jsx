@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { UserCheck, AlertTriangle, Sparkles } from 'lucide-react';
 import HorariosEditor from './HorariosEditor';
-import { CATEGORIAS, GENEROS, catLabel, catNombre, categoriasDe, generosDe, errMsg } from '../../utils/torneos';
+import { CATEGORIAS, GENEROS, catLabel, catNombre, catNombreTorneo, categoriasDe, generosDe, errMsg } from '../../utils/torneos';
 
 const JUGADOR = { nombre: '', dni: '', whatsapp: '', email: '', categoria: '', genero: '' };
 const CAMPOS_BUSCABLES = ['nombre', 'dni', 'whatsapp', 'email'];
@@ -101,7 +101,7 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
             <span className="font-semibold text-sm">Categoría *</span>
             <select className="input mt-1" value={categoria} onChange={e => setCategoria(Number(e.target.value) || '')} disabled={opciones.length === 1}>
               {opciones.length > 1 && <option value="">Elegí la categoría</option>}
-              {opciones.map(c => <option key={c} value={c}>{catNombre(c)}</option>)}
+              {opciones.map(c => <option key={c} value={c}>{catNombreTorneo(torneo, c)}</option>)}
             </select>
           </label>
           <fieldset className="min-w-0">
@@ -116,7 +116,7 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
             </div>
           </fieldset>
         </div>
-        {categoria && genero && <p className="text-xs text-muted-foreground">División: <strong className="text-foreground">{catNombre(categoria)} {GENEROS[genero]}</strong>{genero === 'mixto' ? ' · la pareja es un hombre y una mujer.' : ''}</p>}
+        {categoria && genero && <p className="text-xs text-muted-foreground">División: <strong className="text-foreground">{catNombreTorneo(torneo, categoria)} {GENEROS[genero]}</strong>{genero === 'mixto' ? ' · la pareja es un hombre y una mujer.' : ''}</p>}
         {torneo.liga?.nombre && <p className="text-xs text-muted-foreground">Liga: {torneo.liga.nombre}. Los puntos se suman en esta liga y categoría.</p>}
       </div>
       <div className="grid md:grid-cols-2 gap-4">

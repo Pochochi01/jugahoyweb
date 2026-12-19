@@ -22,7 +22,7 @@ import * as fmtP from '../../utils/formatoPartido';
 import { uploadUrl } from '../../services/torneosService';
 import {
   ESTADO_TORNEO, ESTADO_PAGO, GENEROS, TIPO_TORNEO, catLabel, money, fechaCorta, nombrePareja, errMsg, RONDA_LABEL, diasTorneo,
-  catNombre, catsTexto, generosTexto, claveDivision, divNombre, GENEROS as GEN_LABEL,
+  catNombre, catNombreTorneo, catsTexto, generosTexto, claveDivision, divNombre, GENEROS as GEN_LABEL,
 } from '../../utils/torneos';
 
 const SECCIONES = [
@@ -296,7 +296,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
             <>
               <select className="input !w-auto text-sm" value={filtroCat} onChange={e => setFiltroCat(e.target.value)} aria-label="Filtrar por categoría">
                 <option value="">Todas las categorías</option>
-                {[...new Set((torneo.categorias || []).map(c => c.categoria_id))].map(c => <option key={c} value={c}>{catNombre(c)}</option>)}
+                {[...new Set((torneo.categorias || []).map(c => c.categoria_id))].map(c => <option key={c} value={c}>{catNombreTorneo(torneo, c)}</option>)}
               </select>
               <select className="input !w-auto text-sm" value={filtroGen} onChange={e => setFiltroGen(e.target.value)} aria-label="Filtrar por género">
                 <option value="">Todos los géneros</option>

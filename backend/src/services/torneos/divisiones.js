@@ -49,7 +49,29 @@ function parseClave(v) {
 /** Filtro Sequelize de la división: { categoria_id, genero } */
 const div = (tc) => ({ categoria_id: tc.categoria_id, genero: tc.genero });
 
-const nombreDivision = (categoriaId, genero) => `${NOMBRE_CAT[categoriaId] || `${categoriaId}ª`} ${GENERO_LABEL[genero] || genero}`;
+const nombreCatalogo = (categoriaId) => NOMBRE_CAT[categoriaId] || `${categoriaId}ª`;
+/** "8va Masculino" o, con nombre personalizado del torneo, "SUMA 15 Masculino". */
+const nombreDivision = (categoriaId, genero, personalizado = null) => `${personalizado || nombreCatalogo(categoriaId)} ${GENERO_LABEL[genero] || genero}`;
+/** Nombre de una fila de torneo_categorias (respeta el nombre personalizado del torneo). */
+const nombreDe = (tc) => nombreDivision(tc.categoria_id, tc.genero, tc.nombre_personalizado);
+/** Nombre de la categoría (sin género) dentro del torneo. */
+const categoriaNombreDe = (tc) => tc.nombre_personalizado || nombreCatalogo(tc.categoria_id);
+
+/**
+ * Nombre personalizado por categoría (solo modalidades relámpago). Solo visual: no cambia categoria_id.
+ * Recorta y colapsa espacios; vacío = restaurar el nombre original. Máx. 30 caracteres; sin < > ni controles.
+ */
+const NOMBRE_MAX = 30;
+const NOMBRE_OK = /^[\p{L}\p{N} .,:;'"()+\-#/&ºª°!?]+$/u;
+function normalizarNombre(v, categoriaId) {
+  if (v == null) return null;
+  if (typeof v !== 'string') throw Object.assign(new Error('Nombre de categoría inválido.'), { status: 400 });
+  const s = v.normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  if (s.length > NOMBRE_MAX) throw Object.assign(new Error(`El nombre de ${nombreCatalogo(categoriaId)} admite hasta ${NOMBRE_MAX} caracteres.`), { status: 400 });
+  if (!NOMBRE_OK.test(s)) throw Object.assign(new Error(`El nombre de ${nombreCatalogo(categoriaId)} tiene caracteres no permitidos (usá letras, números y signos básicos).`), { status: 400 });
+  return s.toLowerCase() === nombreCatalogo(categoriaId).toLowerCase() ? null : s;
+}
 
 /** ¿Los géneros de los dos jugadores sirven para la división? (mixto = un hombre y una mujer) */
 function generoParejaOk(generoDivision, generos) {
@@ -60,4 +82,4 @@ const mensajeGenero = (generoDivision) => (generoDivision === 'mixto'
   ? 'En la división Mixto la pareja debe ser un hombre y una mujer.'
   : `En la división ${GENERO_LABEL[generoDivision]} los dos jugadores deben ser de género ${generoDivision}.`);
 
-module.exports = { GENEROS, GENERO_LABEL, generosDe, normalizarGeneros, clave, claveDe, parseClave, div, nombreDivision, generoParejaOk, mensajeGenero };
+module.exports = { NOMBRE_MAX, nombreCatalogo, nombreDe, categoriaNombreDe, normalizarNombre, GENEROS, GENERO_LABEL, generosDe, normalizarGeneros, clave, claveDe, parseClave, div, nombreDivision, generoParejaOk, mensajeGenero };

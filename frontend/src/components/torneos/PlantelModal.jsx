@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Users, Plus, Pencil, Trash2, History } from 'lucide-react';
 import { ModalTorneo } from './ReprogramarModal';
-import { CATEGORIAS, catLabel, catNombre, errMsg } from '../../utils/torneos';
+import { CATEGORIAS, catLabel, catNombre, catNombreTorneo, errMsg } from '../../utils/torneos';
 
 const VACIO = { nombre: '', dni: '', whatsapp: '', email: '', categoria: '', genero: '', fecha_nacimiento: '', posicion: '', observaciones: '' };
 const POSICION = { drive: 'Drive', reves: 'Revés' };
@@ -53,7 +53,7 @@ export default function PlantelModal({ svc, torneo, pareja, permisos = {}, onClo
     <ModalTorneo titulo="Editar plantel" icon={Users} onClose={onClose} ancho="sm:max-w-2xl">
       {!data ? <p className="text-sm text-muted-foreground">{msg.error || 'Cargando…'}</p> : (
         <div className="space-y-4">
-          <p className="text-xs text-muted-foreground">Categoría {catNombre(catPareja)} · {data.jugadores.length}/{data.cupo} jugadores{data.participacion ? ` · ${data.partidos_jugados} partido(s) jugado(s): no se pueden eliminar jugadores` : ''}</p>
+          <p className="text-xs text-muted-foreground">Categoría {catNombreTorneo(torneo, catPareja)} · {data.jugadores.length}/{data.cupo} jugadores{data.participacion ? ` · ${data.partidos_jugados} partido(s) jugado(s): no se pueden eliminar jugadores` : ''}</p>
           <ul className="divide-y divide-border border border-border rounded-xl">
             {data.jugadores.map(j => (
               <li key={j.id} className="px-3 py-2.5 flex flex-wrap items-start gap-2">

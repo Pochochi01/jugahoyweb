@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { ChevronDown, X, Check } from 'lucide-react';
-import { CATEGORIAS, catNombre, ESTADO_CATEGORIA } from '../../utils/torneos';
+import { ChevronDown, X, Check, Pencil, RotateCcw } from 'lucide-react';
+import { CATEGORIAS, catNombre, ESTADO_CATEGORIA, NOMBRE_CAT_MAX, nombreCatValido } from '../../utils/torneos';
 
 /**
  * Multiselección de categorías: dropdown con checkboxes + chips quitables.
@@ -81,6 +81,74 @@ export function CategoriaTabs({ categorias = [], value, onChange }) {
           {c.estado && <span className={`${ESTADO_CATEGORIA[c.estado]?.cls} !text-[10px] !px-1.5 !py-0`}>{ESTADO_CATEGORIA[c.estado]?.label}</span>}
         </button>
       ))}
+    </div>
+  );
+}
+
+/**
+ * Nombres de las categorías SOLO para este torneo (modalidades relámpago), ej. 8va → "SUMA 15".
+ * Es visual: la categoría sigue siendo la del catálogo. value: { [categoria_id]: nombre } · onChange(obj).
+ * El nombre queda en el formulario; se guarda en la base al guardar el torneo.
+ */
+export function NombresCategorias({ categorias = [], value = {}, onChange, disabled = false }) {
+  const [editando, setEditando] = useState(null);
+  const [texto, setTexto] = useState('');
+  const [error, setError] = useState('');
+  if (!categorias.length) return null;
+
+  const abrir = (c) => { setEditando(c); setTexto(value[c] || catNombre(c)); setError(''); };
+  const cancelar = () => { setEditando(null); setError(''); };
+  const guardar = () => {
+    const s = texto.replace(/\s+/g, ' ').trim();
+    if (!s) return setError('El nombre no puede quedar vacío (usá "Restaurar nombre original").');
+    if (s.length > NOMBRE_CAT_MAX) return setError(`Máximo ${NOMBRE_CAT_MAX} caracteres.`);
+    if (!nombreCatValido(s)) return setError('Usá letras, números y signos básicos.');
+    onChange({ ...value, [editando]: s.toLowerCase() === catNombre(editando).toLowerCase() ? '' : s });
+    cancelar();
+  };
+  const restaurar = (c) => { onChange({ ...value, [c]: '' }); cancelar(); };
+
+  return (
+    <div className="rounded-lg border border-border p-3 space-y-2">
+      <div>
+        <div className="text-sm font-medium">Nombre de las categorías en este torneo</div>
+        <p className="text-xs text-muted-foreground">Opcional. Cambia solo cómo se ve en este torneo (ej. 8va → SUMA 15); no modifica la categoría ni otros torneos.</p>
+      </div>
+      <ul className="space-y-2">
+        {categorias.map(c => {
+          const propio = value[c];
+          if (editando === c) {
+            return (
+              <li key={c} className="rounded-lg bg-muted/40 p-2 space-y-2">
+                <label className="block text-xs text-muted-foreground" htmlFor={`nombre-cat-${c}`}>Categoría original: <strong className="text-foreground">{catNombre(c)}</strong> · Nombre para este torneo</label>
+                <input id={`nombre-cat-${c}`} className="input w-full text-base" value={texto} maxLength={NOMBRE_CAT_MAX} autoFocus enterKeyHint="done"
+                  onChange={e => setTexto(e.target.value)}
+                  onFocus={e => e.target.scrollIntoView?.({ block: 'center', behavior: 'smooth' })}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); guardar(); } else if (e.key === 'Escape') cancelar(); }} />
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground"><span className="text-red-500">{error}</span><span>{texto.trim().length}/{NOMBRE_CAT_MAX}</span></div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn-primary min-h-[40px] flex-1 sm:flex-none" onClick={guardar}>Guardar</button>
+                  <button type="button" className="btn-outline min-h-[40px] flex-1 sm:flex-none" onClick={cancelar}>Cancelar</button>
+                  {propio && <button type="button" className="btn-outline min-h-[40px] w-full sm:w-auto inline-flex items-center justify-center gap-1" onClick={() => restaurar(c)}><RotateCcw className="w-4 h-4" />Restaurar nombre original</button>}
+                </div>
+              </li>
+            );
+          }
+          return (
+            <li key={c} className="flex items-center gap-2 min-w-0">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium truncate">{propio || catNombre(c)}</div>
+                {propio && <div className="text-xs text-muted-foreground">Original: {catNombre(c)}</div>}
+              </div>
+              {!disabled && (
+                <button type="button" onClick={() => abrir(c)} className="shrink-0 grid place-items-center w-10 h-10 rounded-lg hover:bg-muted" aria-label={`Editar nombre de ${catNombre(c)}`} title="Editar nombre">
+                  <Pencil className="w-4 h-4" />
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
