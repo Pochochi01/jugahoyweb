@@ -47,7 +47,7 @@ function Tarjeta({ p, seleccionado, puedeMover, onTocar, compacta = false }) {
   );
 }
 
-export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange }) {
+export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, todas = false }) {
   const [g, setG] = useState(null);
   const [sel, setSel] = useState(null);           // partido elegido con el 1º toque
   const [verProximos, setVerProximos] = useState(false);
@@ -57,7 +57,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange })
   const puedeMover = permisos['tournament.match.reschedule'] !== false;
   const puedeJugar = permisos['tournament.play.manage'] !== false;
 
-  const cargar = useCallback(() => svc.grilla(torneo.id).then(setG).catch(e => setAviso({ tipo: 'error', texto: errMsg(e) })), [svc, torneo.id]);
+  const cargar = useCallback(() => svc.grilla(torneo.id, { todas }).then(setG).catch(e => setAviso({ tipo: 'error', texto: errMsg(e) })), [svc, torneo.id, todas]);
   useEffect(() => { cargar(); }, [cargar]);
   // Se actualiza sola mientras se juega (resultados cargados desde otro dispositivo)
   useEffect(() => {
@@ -76,7 +76,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange })
     try {
       const posiciones = Object.fromEntries([a, b].map(p => [p.id, { field_id: p.field_id, fecha: p.fecha, hora: p.hora }]));
       const r = await svc.grillaIntercambiar(torneo.id, { a: a.id, b: b.id, posiciones });
-      setG(r.grilla);
+      if (todas) cargar(); else setG(r.grilla);
       const todos = r.grilla.ordenes.flatMap(o => o.celdas.map(c => c.partido).filter(Boolean));
       const na = todos.find(x => x.id === a.id), nb = todos.find(x => x.id === b.id);
       avisar(esDeshacer
@@ -100,7 +100,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange })
   };
   const accion = async (fn, ok) => {
     setOcupado(true);
-    try { const r = await fn(); setG(r.grilla); avisar({ tipo: 'ok', texto: ok(r) }); onChange?.(); }
+    try { const r = await fn(); if (todas) cargar(); else setG(r.grilla); avisar({ tipo: 'ok', texto: ok(r) }); onChange?.(); }
     catch (e) { avisar({ tipo: 'error', texto: errMsg(e) }); cargar(); }
     finally { setOcupado(false); }
   };

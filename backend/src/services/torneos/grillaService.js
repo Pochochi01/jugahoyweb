@@ -25,6 +25,7 @@ const fx = require('./fixtureService');
 const fmt = require('./formatoPartido');
 const dv = require('./divisiones');
 const notifier = require('./torneoNotifier');
+const visibilidad = require('./visibilidad');
 
 const httpError = (status, message, extra) => Object.assign(new Error(message), { status }, extra);
 const svc = () => require('./torneoService');
@@ -59,12 +60,16 @@ const absDe = (torneo) => {
  * Vista de la grilla: canchas (columnas), órdenes (filas) con una celda por cancha, partidos sin
  * programar, y los EN CURSO / PRÓXIMOS por cancha.
  */
-async function grilla(torneo) {
+async function grilla(torneo, { todas = false } = {}) {
   const canchas = await canchasDe(torneo);
-  const partidos = await m.TorneoPartido.findAll({ where: { torneo_id: torneo.id, es_bye: false }, include: incluir });
+  const cats = await m.TorneoCategoria.findAll({ where: { torneo_id: torneo.id }, raw: true });
+  // Divisiones con menos de 3 inscripciones (cerradas y sin actividad): fuera de la vista, salvo "todas"
+  const vis = await visibilidad.calcular(torneo, cats);
+  const ocultas = new Set(cats.filter(c => visibilidad.campos(vis, c).oculta).map(dv.claveDe));
+  const partidos = (await m.TorneoPartido.findAll({ where: { torneo_id: torneo.id, es_bye: false }, include: incluir }))
+    .filter(p => todas || !ocultas.has(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero)));
   // Nombre visible de cada división (respeta el nombre personalizado del torneo relámpago)
-  const personalizados = new Map((await m.TorneoCategoria.findAll({ where: { torneo_id: torneo.id }, attributes: ['categoria_id', 'genero', 'nombre_personalizado'], raw: true }))
-    .map(c => [dv.claveDe(c), c.nombre_personalizado]));
+  const personalizados = new Map(cats.map(c => [dv.claveDe(c), c.nombre_personalizado]));
   // Canchas que ya no están cedidas pero tienen partidos: se muestran igual (marcadas)
   const extra = [...new Set(partidos.map(p => p.field_id).filter(id => id && !canchas.some(c => c.field_id === id)))];
   if (extra.length) {

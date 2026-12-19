@@ -36,7 +36,7 @@ async function listar(req, res) {
       include: [{ model: Complex, as: 'club', attributes: ['id', 'nombre', 'ciudad'] }],
       order: [['fecha_inicio', 'ASC']],
     });
-    res.json(await conCategorias(torneos));
+    res.json(await conCategorias(torneos, { publico: true }));
   } catch (err) { send(res, err); }
 }
 
@@ -46,14 +46,14 @@ async function detalle(req, res) {
     const ocupados = await TorneoPareja.count({ where: { torneo_id: t.id, estado_pago: ['pendiente', 'pagado'] } });
     const canchas = await TorneoCancha.findAll({ where: { torneo_id: t.id }, attributes: ['field_id', 'disponibilidad_horaria'] });
     // Franjas en las que se juega: sirven de guía para los horarios preferidos
-    res.json({ ...(await conCategorias(t)), cupos_libres: Math.max(0, t.cupo_parejas - ocupados), franjas_juego: canchas.flatMap(c => c.disponibilidad_horaria) });
+    res.json({ ...(await conCategorias(t, { publico: true })), cupos_libres: Math.max(0, t.cupo_parejas - ocupados), franjas_juego: canchas.flatMap(c => c.disponibilidad_horaria) });
   } catch (err) { send(res, err); }
 }
 
 async function fixture(req, res) {
   try {
     const t = await torneoVisible(req.params.torneoId);
-    res.json({ torneo: await conCategorias(t), ...(await svc.fixture(t, { publico: true, categoria_id: req.query.categoria_id })) });
+    res.json({ torneo: await conCategorias(t, { publico: true }), ...(await svc.fixture(t, { publico: true, categoria_id: req.query.categoria_id })) });
   } catch (err) { send(res, err); }
 }
 

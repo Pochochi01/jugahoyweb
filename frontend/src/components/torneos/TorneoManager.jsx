@@ -49,7 +49,12 @@ const Aviso = ({ tipo = 'error', children }) => children
  * @param {number} torneoId
  */
 export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
-  const [torneo, setTorneo] = useState(null);
+  const [completo, setTorneo] = useState(null);
+  // Divisiones con < 3 inscripciones y las inscripciones cerradas: ocultas (las calcula el backend, `oculta`).
+  // El panel puede verlas con "Mostrar categorías con menos de 3 inscripciones". Datos / canchas usan el torneo completo.
+  const [verOcultas, setVerOcultas] = useState(false);
+  const ocultas = (completo?.categorias || []).filter(c => c.oculta);
+  const torneo = completo && (verOcultas || !ocultas.length ? completo : { ...completo, categorias: completo.categorias.filter(c => !c.oculta) });
   const [seccion, setSeccion] = useState('datos');
   const [error, setError] = useState('');
   // Cuadro (categoría) sobre el que trabajan Inscripciones / Partidos / Llave / Posiciones
@@ -61,7 +66,8 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
   const recargar = useCallback(() => svc.get(torneoId).then(setTorneo).catch(e => setError(errMsg(e))), [svc, torneoId]);
   useEffect(() => { recargar(); }, [recargar]);
   useEffect(() => {
-    if (!torneo?.categorias?.length) return;
+    if (!torneo) return;
+    if (!torneo.categorias?.length) { if (categoria) setCategoria(null); return; }
     if (!torneo.categorias.some(c => claveDivision(c) === categoria)) {
       setCategoria(claveDivision(torneo.categorias.find(c => c.estado !== 'pendiente' && c.estado !== 'finalizado') || torneo.categorias[0]));
     }
@@ -116,13 +122,20 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
       </div>
 
       {fmtP.esRelampago(torneo) && ['fixture', 'llave', 'posiciones'].includes(seccion) && <ResumenRelampago torneo={torneo} />}
+      {ocultas.length > 0 && (porCategoria || seccion === 'grilla') && (
+        <label className="flex items-start gap-2 text-sm text-muted-foreground cursor-pointer min-h-[40px]">
+          <input type="checkbox" className="mt-1 w-4 h-4 shrink-0" checked={verOcultas} onChange={e => setVerOcultas(e.target.checked)} />
+          <span>Mostrar categorías con menos de 3 inscripciones <span className="text-xs">({ocultas.length} oculta{ocultas.length > 1 ? 's' : ''} con las inscripciones cerradas: {ocultas.map(c => `${c.nombre} · ${c.inscriptas}`).join(', ')})</span></span>
+        </label>
+      )}
       {porCategoria && <CategoriaTabs categorias={torneo.categorias} value={categoria} onChange={setCategoria} />}
+      {porCategoria && !torneo.categorias.length && <Aviso>Todas las categorías tienen menos de 3 inscripciones: activá "Mostrar categorías con menos de 3 inscripciones" para verlas.</Aviso>}
 
-      {seccion === 'datos'         && <DatosSeccion svc={svc} torneo={torneo} onSaved={setTorneo} />}
-      {seccion === 'canchas'       && <CanchasSeccion svc={svc} torneo={torneo} />}
+      {seccion === 'datos'         && <DatosSeccion svc={svc} torneo={completo} onSaved={setTorneo} />}
+      {seccion === 'canchas'       && <CanchasSeccion svc={svc} torneo={completo} />}
       {seccion === 'inscripciones' && <InscripcionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} permisos={permisos} />}
       {seccion === 'fixture'       && categoria && <PartidosSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisos} />}
-      {seccion === 'grilla'        && <GrillaPartidos svc={svc} torneo={torneo} permisos={permisos} onChange={recargar} />}
+      {seccion === 'grilla'        && <GrillaPartidos key={String(verOcultas)} svc={svc} torneo={torneo} permisos={permisos} onChange={recargar} todas={verOcultas} />}
       {seccion === 'llave'         && categoria && <LlaveSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisos} />}
       {seccion === 'posiciones'    && categoria && <PosicionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} admin={admin} />}
       {seccion === 'comunicacion'  && <ComunicacionSeccion svc={svc} torneo={torneo} />}

@@ -15,6 +15,7 @@
 const crypto = require('crypto');
 const fmtPartido = require('./torneos/formatoPartido');
 const dv = require('./torneos/divisiones');
+const visibilidad = require('./torneos/visibilidad');
 const bcrypt = require('bcryptjs');
 const { Op } = require('sequelize');
 const m = require('../models');
@@ -180,10 +181,11 @@ async function serialTorneos(torneos, v) {
   if (!torneos.length) return [];
   const ids = torneos.map(t => t.id);
   const [cats, ligas, clubs] = await Promise.all([
-    TorneoCategoria.findAll({ where: { torneo_id: ids }, attributes: ['torneo_id', 'categoria_id', 'genero', 'estado'], raw: true }),
+    TorneoCategoria.findAll({ where: { torneo_id: ids }, attributes: ['torneo_id', 'categoria_id', 'genero', 'estado', 'inscripciones_cerradas', 'nombre_personalizado'], raw: true }),
     TorneoLiga.findAll({ where: { id: [...new Set(torneos.map(t => t.liga_id))] }, attributes: ['id', 'nombre'], raw: true }),
     Complex.findAll({ where: { id: [...new Set(torneos.map(t => t.id_tenant))] }, attributes: ['id', 'nombre', 'ciudad'], raw: true }),
   ]);
+  const vis = await visibilidad.calcular(torneos, cats);
   return torneos.map(t => {
     const mia = v.idx.find(r => r.tournament_id === t.id);
     return {
@@ -191,7 +193,7 @@ async function serialTorneos(torneos, v) {
       liga: ligas.find(l => l.id === t.liga_id) || null,
       club: clubs.find(c => c.id === t.id_tenant) || null,
       generos: dv.generosDe(t),
-      categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), estado: c.estado })),
+      categorias: cats.filter(c => c.torneo_id === t.id && (!visibilidad.campos(vis, c).oculta || c.categoria_id === mia?.categoria_id)).map(c => ({ clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), estado: c.estado })),
       participa: Boolean(mia), mi_categoria_id: mia?.categoria_id ?? null,
     };
   });

@@ -36,6 +36,7 @@ const { validateResult } = require('./resultValidation');
 const fmt = require('./formatoPartido');
 const inscr = require('./inscripcionesService');
 const dv = require('./divisiones');
+const visibilidad = require('./visibilidad');
 const { frontendUrl } = require('../../config/urls');
 
 const PAREJAS_ACTIVAS = { [Op.in]: ['pendiente', 'pagado'] };
@@ -1490,9 +1491,13 @@ async function historialPartido(torneo, partidoId) {
 
 // ── Vista completa ────────────────────────────────────────────
 async function fixture(torneo, { publico = true, categoria_id } = {}) {
-  const cats = await categoriasDe(torneo);
+  const todas = await categoriasDe(torneo);
+  // Visibilidad (< 3 inscripciones con inscripciones cerradas): lo público no ve esas divisiones
+  const vis = await visibilidad.calcular(torneo, todas);
+  const cats = publico ? todas.filter(c => !visibilidad.campos(vis, c).oculta) : todas;
   // Sin categoría pedida: la primera que tenga fixture (o la primera del torneo)
-  const elegida = categoria_id ? await resolverCategoria(torneo, categoria_id) : (cats.find(c => c.estado !== 'pendiente') || cats[0]);
+  let elegida = categoria_id ? await resolverCategoria(torneo, categoria_id) : (cats.find(c => c.estado !== 'pendiente') || cats[0]);
+  if (publico && elegida && !cats.some(c => c.id === elegida.id)) elegida = cats.find(c => c.estado !== 'pendiente') || cats[0] || null;
   const cat = elegida?.categoria_id ?? null;
   const partidos = await TorneoPartido.findAll({
     where: { torneo_id: torneo.id, ...(elegida && dv.div(elegida)) },
@@ -1551,6 +1556,7 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
     categoria_id: cat, genero: elegida?.genero || null, division: dv.claveDe(elegida),
     // Divisiones (categoría × género); `clave` es la que usan las pantallas y la API ("5:femenino")
     categorias: cats.map(c => ({
+      ...visibilidad.campos(vis, c),
       clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), categoria_nombre: dv.categoriaNombreDe(c), categoria_original: rk.nombreCat(c.categoria_id), nombre_personalizado: c.nombre_personalizado || null,
       estado: c.estado, puntos_asignados: c.puntos_asignados, inscripciones_cerradas: Boolean(c.inscripciones_cerradas),
       llave_inicio_fecha: c.llave_inicio_fecha, llave_inicio_hora: c.llave_inicio_hora,

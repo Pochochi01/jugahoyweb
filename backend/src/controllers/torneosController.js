@@ -14,6 +14,7 @@ const { DEPORTES } = require('../models/Escuela');
 const svc = require('../services/torneos/torneoService');
 const fx  = require('../services/torneos/fixtureService');
 const fmt = require('../services/torneos/formatoPartido');
+const visibilidad = require('../services/torneos/visibilidad');
 const dv  = require('../services/torneos/divisiones');
 
 const send = (res, err) => res.status(err.status || 500).json({ message: err.message, ...(err.inconsistencias && { inconsistencias: err.inconsistencias }), ...(err.conflictos && { conflictos: err.conflictos }), ...(err.codigo && { codigo: err.codigo }) });
@@ -86,19 +87,23 @@ async function validarLigaYCategorias(clubId, body, actual = null) {
 }
 
 /** Agrega categorías (con su estado) y liga a cada torneo de la respuesta. */
-async function conCategorias(torneos) {
+async function conCategorias(torneos, { publico = false } = {}) {
   const lista = Array.isArray(torneos) ? torneos : [torneos];
   const ids = lista.map(t => t.id);
   const [cats, ligas] = await Promise.all([
     TorneoCategoria.findAll({ where: { torneo_id: ids }, order: [['categoria_id', 'DESC'], ['genero', 'ASC']], raw: true }),
     TorneoLiga.findAll({ where: { id: [...new Set(lista.map(t => t.liga_id))] }, attributes: ['id', 'nombre', 'estado'], raw: true }),
   ]);
+  // Visibilidad: con inscripciones cerradas, las divisiones con < 3 parejas (sin actividad) se ocultan.
+  // Lo público nunca las recibe; el panel las recibe marcadas (`oculta`) para el filtro "Mostrar…".
+  const vis = await visibilidad.calcular(lista, cats);
   const out = lista.map(t => ({
     ...(t.toJSON ? t.toJSON() : t),
     liga: ligas.find(l => l.id === t.liga_id) || null,
     generos: dv.generosDe(t),
     // Divisiones (categoría × género); `clave` = "5:femenino" (la usan las pantallas y la API)
-    categorias: cats.filter(c => c.torneo_id === t.id).map(c => ({
+    categorias: cats.filter(c => c.torneo_id === t.id && !(publico && visibilidad.campos(vis, c).oculta)).map(c => ({
+      ...visibilidad.campos(vis, c),
       clave: dv.claveDe(c), categoria_id: c.categoria_id, genero: c.genero, nombre: dv.nombreDe(c), categoria_nombre: dv.categoriaNombreDe(c), categoria_original: rk.nombreCat(c.categoria_id), nombre_personalizado: c.nombre_personalizado || null,
       estado: c.estado, puntos_asignados: !!c.puntos_asignados, inscripciones_cerradas: !!c.inscripciones_cerradas,
     })),
@@ -310,7 +315,7 @@ async function cambiarEstado(req, res) {
       await t.update({ estado }, { transaction: tx });
       if (estado === 'cancelado' || eraCancelado) await svc.sincronizarAgenda(t, tx);
     });
-    res.json(t);
+    res.json(await conCategorias(t));
   } catch (err) { send(res, err); }
 }
 
@@ -439,7 +444,7 @@ async function ranking(req, res) {
 // ── Grilla de partidos (orden de juego general) ────────────────
 const grillaSvc = require('../services/torneos/grillaService');
 /** GET /torneos/:torneoId/grilla */
-async function grilla(req, res) { try { res.json(await grillaSvc.grilla(req.torneo)); } catch (err) { send(res, err); } }
+async function grilla(req, res) { try { res.json(await grillaSvc.grilla(req.torneo, { todas: req.query.todas === '1' })); } catch (err) { send(res, err); } }
 /** POST /torneos/:torneoId/grilla/intercambiar { a, b, posiciones? } */
 async function grillaIntercambiar(req, res) { try { res.json(await grillaSvc.intercambiar(req.torneo, req.body || {}, { usuario: autor(req) })); } catch (err) { send(res, err); } }
 /** POST /torneos/:torneoId/iniciar */
