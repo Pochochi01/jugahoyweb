@@ -98,7 +98,7 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
       `intercambio ${A.division} (orden ${A.orden}, ${A.cancha}) ↔ ${B.division} (orden ${B.orden}, ${B.cancha}): se cruzan orden y cancha`);
     const despuesDB = await m.TorneoPartido.findAll({ where: { id: [A.id, B.id] }, raw: true });
     const igual = (k) => antesDB.every(x => despuesDB.find(y => y.id === x.id)[k] === x[k]);
-    ok(['pareja1_id', 'pareja2_id', 'categoria_id', 'genero', 'zona_id', 'ronda', 'orden', 'estado'].every(igual), 'parejas, división, zona, ronda y estado intactos');
+    ok(['pareja1_id', 'pareja2_id', 'categoria_id', 'genero', 'zona_id', 'ronda', 'estado'].every(igual), 'parejas, división, zona, ronda y estado intactos (el P de la zona se renumera según el horario)');
     g = await grilla(t);   // "recargar la página"
     ok(todos(g).find(p => p.id === A.id).field_id === B.field_id && todos(g).find(p => p.id === B.id).field_id === A.field_id, 'recargando, el nuevo orden se mantiene (persistido)');
     ok((await m.TorneoReprogramacion.count({ where: { partido_id: [A.id, B.id], motivo: { [require('sequelize').Op.like]: 'Intercambio en la grilla%' } } })) === 2, 'auditoría: queda registrado como reprogramación (usuario y motivo)');

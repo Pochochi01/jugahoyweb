@@ -111,3 +111,38 @@ Cada partido trae `division_color`: un índice estable dentro del torneo, calcul
 - El alta de parejas desde una pestaña de división usa esa división fija (`InscripcionForm divisionFija`).
 
 **Test:** `npm run test:torneos:reabrir-colores`.
+
+## Intercambio con renumeración automática de zonas
+
+**Antes:** en torneos relámpago, `intercambiar` rechazaba con `409 ORDEN_ZONA` cualquier intercambio que dejara
+los partidos de una zona fuera de su orden de generación (P1 ≤ P2 ≤ …). Era una restricción de *numeración*,
+no deportiva: las dependencias reales (ganador/perdedor de un partido que define a las parejas de otro) se validan
+aparte con `siguiente_partido_id` / `perdedor_partido_id` (`409 DEPENDENCIA`).
+
+**Ahora:** el intercambio se permite y, en la misma transacción, `renumerarZona()` recalcula la columna existente
+`torneo_partidos.orden` de cada zona afectada (una o dos):
+
+1. Partidos de la zona (`ronda = 'zona'`) ordenados por fecha + hora, luego cancha (orden de la grilla), luego orden previo e id.
+2. Los no programados quedan al final, en su orden previo.
+3. Se escribe `orden = 1..n` solo donde cambió. No se tocan ids, parejas, zona, categoría, resultados ni vínculos.
+
+La respuesta incluye `intercambio.renumerados: [{ id, antes, despues }]` y la grilla muestra el nuevo `Zona X · Pn`.
+Las etiquetas "Ganador P1 / Perdedor P2" del fixture se calculan con `orden`, así que siguen siendo coherentes.
+Las tablas de posiciones no usan `orden`.
+
+**Siguen bloqueando (restricciones reales):** partido finalizado (`FINALIZADO`) o en curso (`EN_CURSO`), sin programar,
+cancha no cedida, dependencias entre partidos (`DEPENDENCIA`), una pareja en dos partidos a la vez (`PAREJA_OCUPADA`)
+y la posición desactualizada por otro administrador (`CONFLICTO`, con lock `FOR UPDATE` de las filas).
+Cualquier error revierte toda la transacción; los errores no previstos (5xx) se registran con `console.error`.
+
+La reprogramación manual de un partido (`PUT /partidos/:id`) mantiene su validación de orden en relámpago: no se modificó.
+
+**Frontend:** el 1º toque marca el partido con "1", el 2º con "2" (anillo neutro, distinto de los colores de división),
+y un panel pide confirmación mostrando origen → destino de ambos. Tras confirmar, el aviso informa los P renumerados
+y ofrece "Deshacer".
+
+**Colores (v2):** paleta de 12 tonos de alto contraste (azul, naranja, violeta, rojo, cian, rosa, índigo, marrón,
+turquesa, fucsia, pizarra, bordó), franja izquierda sólida + fondo al ~12% + etiqueta sólida con el nombre en blanco.
+Índice `division_color` del backend (sin cambios). Desde la división 13, el color se repite con franja rayada.
+
+Test: `npm run test:torneos:grilla:orden`.

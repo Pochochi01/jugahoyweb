@@ -22,7 +22,6 @@
 const { Op } = require('sequelize');
 const m = require('../../models');
 const fx = require('./fixtureService');
-const fmt = require('./formatoPartido');
 const dv = require('./divisiones');
 const notifier = require('./torneoNotifier');
 const visibilidad = require('./visibilidad');
@@ -132,6 +131,25 @@ async function grilla(torneo, { todas = false } = {}) {
   };
 }
 
+/**
+ * Recalcula el `orden` (P1, P2, …) de los partidos de una zona según su programación real:
+ * fecha + hora, luego cancha (orden de la grilla); los no programados quedan al final, en su orden previo.
+ * Solo toca la columna `orden` de esa zona (mismos ids, parejas, resultados y vínculos).
+ * @returns {{id:number, antes:number, despues:number}[]} los partidos cuyo número cambió
+ */
+async function renumerarZona(zonaId, iCancha, t) {
+  const ps = await m.TorneoPartido.findAll({ where: { zona_id: zonaId, ronda: 'zona' }, attributes: ['id', 'orden', 'fecha', 'hora', 'field_id'], lock: t.LOCK.UPDATE, transaction: t });
+  const k = (p) => (p.fecha && p.hora ? `${p.fecha} ${String(p.hora).slice(0, 5)}` : '\uffff');
+  ps.sort((a, b) => k(a).localeCompare(k(b)) || ((iCancha.get(a.field_id) ?? 1e9) - (iCancha.get(b.field_id) ?? 1e9)) || (a.orden - b.orden) || (a.id - b.id));
+  const cambios = [];
+  for (const [i, p] of ps.entries()) {
+    if (p.orden === i + 1) continue;
+    cambios.push({ id: p.id, antes: p.orden, despues: i + 1 });
+    await m.TorneoPartido.update({ orden: i + 1 }, { where: { id: p.id }, transaction: t });
+  }
+  return cambios;
+}
+
 /** Clave de posición: para detectar que otro administrador movió un partido mientras tanto. */
 const pos = (p) => `${p.field_id}|${p.fecha}|${String(p.hora).slice(0, 5)}`;
 
@@ -146,7 +164,8 @@ async function intercambiar(torneo, body = {}, { usuario = {} } = {}) {
   const dur = Number(torneo.duracion_partido) || 90;
   const abs = absDe(torneo);
   let resultado;
-  await m.sequelize.transaction(async (t) => {
+  const renumeradas = [];
+  try { await m.sequelize.transaction(async (t) => {
     // Lock en orden de id (evita deadlocks entre dos intercambios simultáneos)
     const filas = await m.TorneoPartido.findAll({ where: { id: [...ids].sort((x, y) => x - y), torneo_id: torneo.id }, lock: t.LOCK.UPDATE, transaction: t, order: [['id', 'ASC']] });
     if (filas.length !== 2) throw httpError(404, 'Partido no encontrado en este torneo.');
@@ -210,17 +229,20 @@ async function intercambiar(torneo, body = {}, { usuario = {} } = {}) {
         motivo: `Intercambio en la grilla (partido #${p.id === A.id ? B.id : A.id})`, usuario_id: usuario.id || null, usuario: usuario.nombre || null,
       }, { transaction: t });
     }
-    // Relámpago: dentro de cada zona se juega en el orden de generación (P1 ≤ P2 ≤ …)
-    if (fmt.esRelampago(torneo)) {
-      for (const zonaId of [...new Set([A.zona_id, B.zona_id].filter(Boolean))]) {
-        const hs = (await m.TorneoPartido.findAll({ where: { zona_id: zonaId, fecha: { [Op.ne]: null } }, attributes: ['orden', 'fecha', 'hora'], order: [['orden', 'ASC']], transaction: t }))
-          .map(x => `${x.fecha} ${String(x.hora).slice(0, 5)}`);
-        if (hs.some((h, i) => i > 0 && h < hs[i - 1])) throw httpError(409, 'En un torneo relámpago los partidos de cada zona se juegan en orden (P1, P2, P3…): ese intercambio lo rompe.', { codigo: 'ORDEN_ZONA' });
-      }
+    // Numeración de las zonas afectadas (P1, P2, …): se recalcula según la nueva programación real.
+    // No es una restricción: las dependencias deportivas reales (ganador/perdedor) ya se validaron arriba.
+    const zonas = [...new Set([A, B].filter(p => p.ronda === 'zona' && p.zona_id).map(p => p.zona_id))];
+    if (zonas.length) {
+      const iCancha = new Map((await canchasDe(torneo)).map((c, i) => [c.field_id, i]));
+      for (const zonaId of zonas) renumeradas.push(...await renumerarZona(zonaId, iCancha, t));
     }
     await svc().sincronizarAgenda(torneo, t);
-    resultado = { a: A.id, b: B.id };
-  });
+    resultado = { a: A.id, b: B.id, renumerados: renumeradas };
+  }); } catch (err) {
+    // Transacción revertida completa: nada quedó a medias. Los rechazos de validación (4xx) no son fallas.
+    if (!err.status || err.status >= 500) console.error(`[torneos] grilla · torneo ${torneo.id} · intercambio ${ids.join(' ↔ ')} falló:`, err);
+    throw err;
+  }
   console.log(`[torneos] grilla · torneo ${torneo.id} · intercambio partidos ${ids.join(' ↔ ')} · ${usuario.nombre || '?'}`);
   return { ok: true, intercambio: resultado, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
 }
