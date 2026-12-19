@@ -70,6 +70,10 @@ async function grilla(torneo, { todas = false } = {}) {
     .filter(p => todas || !ocultas.has(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero)));
   // Nombre visible de cada división (respeta el nombre personalizado del torneo relámpago)
   const personalizados = new Map(cats.map(c => [dv.claveDe(c), c.nombre_personalizado]));
+  // Color de cada división (categoría + género): índice estable según TODAS las divisiones del torneo
+  // (8va → 1ra; masculino, femenino, mixto). No depende de la cancha, el orden ni del filtro de visibilidad.
+  const colorDe = new Map([...cats].sort((a, b) => (b.categoria_id - a.categoria_id) || (dv.GENEROS.indexOf(a.genero) - dv.GENEROS.indexOf(b.genero)))
+    .map((c, i) => [dv.claveDe(c), i]));
   // Canchas que ya no están cedidas pero tienen partidos: se muestran igual (marcadas)
   const extra = [...new Set(partidos.map(p => p.field_id).filter(id => id && !canchas.some(c => c.field_id === id)))];
   if (extra.length) {
@@ -106,6 +110,7 @@ async function grilla(torneo, { todas = false } = {}) {
       orden: p.fecha && p.hora ? claves.indexOf(`${p.fecha} ${p.hora}`) + 1 : null,
       pareja1: par(p.pareja1), pareja2: par(p.pareja2),
       division: dv.nombreDivision(p.categoria_id || torneo.categoria, p.genero || torneo.genero, personalizados.get(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero))), division_clave: dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero),
+      division_color: colorDe.get(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero)) ?? 0,
       instancia: p.ronda === 'zona' ? `${p.zona?.nombre || 'Zona'} · P${p.orden}` : RONDA[p.ronda] || p.ronda,
       iniciado_at: p.iniciado_at,
       // Bloqueado para intercambiar: finalizado o en curso

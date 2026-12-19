@@ -163,10 +163,13 @@ async function reabrir(torneo, categoriaId, { motivo, usuario }) {
   const texto = String(motivo || '').trim();
   if (texto.length < 5) throw httpError(400, 'Indicá el motivo de la reapertura (mínimo 5 caracteres).');
   return m.sequelize.transaction(async (t) => {
-    // categoriaId: clave de división "5:femenino" (o la categoría sola: todas sus divisiones)
+    // categoriaId: clave de división "5:femenino" (la que identifica el panel desde la división de origen)
     const pedido = dv.parseClave(categoriaId);
+    // Siempre UNA división (categoría + género): "8:femenino" no toca 8va Masculino. No hay reapertura general
+    // implícita: sin división (o solo "8") se acepta únicamente si eso identifica una sola división.
     const cats = await m.TorneoCategoria.findAll({ where: { torneo_id: torneo.id, ...(pedido && { categoria_id: pedido.categoria_id, ...(pedido.genero && { genero: pedido.genero }) }) }, transaction: t, lock: t.LOCK.UPDATE });
     if (!cats.length) throw httpError(404, 'Categoría no encontrada en el torneo.');
+    if (cats.length > 1) throw httpError(400, pedido?.categoria_id ? 'Indicá el género de la división a reabrir (ej. 8va Femenino).' : 'Indicá la división (categoría y género) a reabrir.');
     const cerradas = cats.filter(c => c.inscripciones_cerradas);
     if (!cerradas.length) throw httpError(409, 'Las inscripciones ya están abiertas.');
     if (['finalizado', 'cancelado'].includes(torneo.estado)) throw httpError(409, `El torneo está ${torneo.estado}.`);

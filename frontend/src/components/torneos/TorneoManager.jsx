@@ -286,7 +286,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
       </div>
 
       {alta && (
-        <InscripcionForm torneo={torneo} svc={svc} categoriaInicial={categoria}
+        <InscripcionForm torneo={torneo} svc={svc} categoriaInicial={categoria} divisionFija={Boolean(categoria) && String(categoria).includes(':')}
           extra={Number(torneo.precio_inscripcion) > 0 && (
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pagado} onChange={e => setPagado(e.target.checked)} /> Ya pagó (efectivo / transferencia)</label>
           )}

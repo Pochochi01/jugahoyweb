@@ -87,3 +87,27 @@ No modifica datos existentes. **Rollback:** `db:migrate:undo`, que quita esas co
 - resultados intactos.
 
 Las demás suites de torneos siguen en verde.
+
+## Colores por división
+Cada partido trae `division_color`: un índice estable dentro del torneo, calculado sobre todas sus divisiones (`torneo_categorias`, ordenadas 8va → 1ra y Masculino, Femenino, Mixto).
+- Depende solo de la división (categoría + género), no de la cancha ni del orden.
+- No cambia al intercambiar partidos, al recargar ni con el filtro de categorías ocultas.
+- No se guarda nada en la base.
+
+**En el frontend** (`GrillaPartidos.jsx`):
+- `PALETA` tiene 12 fondos semitransparentes al 10%, que se leen bien en modo claro y oscuro.
+- La paleta no usa verde ni amarillo, porque son los colores de EN CURSO y PRÓXIMO.
+- El estado se muestra con el borde y la etiqueta; el color de fondo es la división.
+- Cada tarjeta muestra además un punto de color y el nombre de la división, y hay una referencia arriba de la grilla.
+- Con más de 12 divisiones, los colores se repiten (el nombre escrito las sigue distinguiendo).
+
+## Reapertura por división
+- `POST /inscripciones/reabrir` requiere identificar una sola división (`"8:femenino"`).
+- Solo la categoría, o ninguna división, se acepta únicamente si eso corresponde a una sola división; si no, responde 400.
+- No cambia el estado general del torneo.
+
+**En el panel:**
+- El modal muestra "División: …" (con el nombre personalizado si lo tiene) y no pide categoría ni género.
+- El alta de parejas desde una pestaña de división usa esa división fija (`InscripcionForm divisionFija`).
+
+**Test:** `npm run test:torneos:reabrir-colores`.

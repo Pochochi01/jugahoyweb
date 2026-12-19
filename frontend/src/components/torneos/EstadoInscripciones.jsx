@@ -71,6 +71,8 @@ export default function EstadoInscripciones({ svc, torneo, categoria, onEstado }
       {reabrir && (
         <ModalTorneo titulo="Reabrir inscripciones" icon={Unlock} onClose={() => setReabrir(false)}>
           <div className="space-y-3">
+            {/* La división sale del contexto (pestaña de origen): no se vuelve a pedir categoría ni género */}
+            <div className="rounded-lg bg-muted/50 px-3 py-2 text-sm">División: <strong>{cat?.nombre || catNombre(cat?.categoria_id)}</strong></div>
             <p className="text-sm">Las zonas ya están armadas. Si reabrís, vas a poder agregar parejas o cambiar integrantes; después tenés que <strong>volver a armar las zonas</strong> (y se vuelven a cerrar).</p>
             <label className="block">
               <span className="text-xs text-muted-foreground mb-1 block">Motivo *</span>

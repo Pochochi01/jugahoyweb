@@ -26,7 +26,7 @@ const CAMPOS_BUSCABLES = ['nombre', 'dni', 'whatsapp', 'email'];
  */
 /** Géneros de los jugadores para una división. */
 const generosJugadores = (g) => (g === 'mixto' ? ['masculino', 'femenino'] : [g || 'masculino', g || 'masculino']);
-export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscribir pareja', extra, svc, categoriaInicial }) {
+export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscribir pareja', extra, svc, categoriaInicial, divisionFija = false }) {
   const cats = categoriasDe(torneo);
   // Divisiones donde se puede inscribir: público → sin fixture; panel → todas las que no estén cerradas
   const divisiones = (torneo.categorias?.length ? torneo.categorias : cats.flatMap(c => generosDe(torneo).map(g => ({ categoria_id: c, genero: g }))))
@@ -53,6 +53,8 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
     const gs = generosJugadores(genero);
     setJugadores(js => js.map((j, i) => (j.genero === gs[i] ? j : { ...j, genero: gs[i] })));
   }, [genero]);
+  // Panel desde una división (ej. tras reabrir 8va Femenino): la división queda fija, sin selectores
+  const fija = divisionFija && Boolean(genIni) && divisiones.some(d => d.categoria_id === Number(catIni) && d.genero === genIni);
   const [horarios, setHorarios] = useState([{ fecha: null, desde: '18:00', hasta: '23:00' }]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -96,6 +98,9 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
     <form onSubmit={submit} className="space-y-5">
       <div className="card space-y-2">
         {!opciones.length && <p className="text-sm text-amber-500">No hay divisiones con la inscripción abierta.</p>}
+        {fija ? (
+          <p className="text-sm">División: <strong>{catNombreTorneo(torneo, categoria)} {GENEROS[genero]}</strong>{genero === 'mixto' ? <span className="text-xs text-muted-foreground"> · la pareja es un hombre y una mujer.</span> : ''}</p>
+        ) : (<>
         <div className="grid sm:grid-cols-2 gap-3">
           <label className="block min-w-0">
             <span className="font-semibold text-sm">Categoría *</span>
@@ -117,6 +122,7 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
           </fieldset>
         </div>
         {categoria && genero && <p className="text-xs text-muted-foreground">División: <strong className="text-foreground">{catNombreTorneo(torneo, categoria)} {GENEROS[genero]}</strong>{genero === 'mixto' ? ' · la pareja es un hombre y una mujer.' : ''}</p>}
+        </>)}
         {torneo.liga?.nombre && <p className="text-xs text-muted-foreground">Liga: {torneo.liga.nombre}. Los puntos se suman en esta liga y categoría.</p>}
       </div>
       <div className="grid md:grid-cols-2 gap-4">

@@ -10,20 +10,42 @@ import { errMsg, fechaCorta } from '../../utils/torneos';
  *   Estados: EN CURSO (verde) · PRÓXIMO (amarillo, calculado) · PENDIENTE · FINALIZADO, siempre con texto.
  * Todo se valida en el backend (services/torneos/grillaService.js).
  */
+// Estado → BORDE + etiqueta (el fondo queda para la división: no se mezclan los dos significados)
 const ESTADO = {
-  en_curso:   { label: 'EN CURSO',   card: 'border-emerald-500/70 bg-emerald-500/10', badge: 'bg-emerald-600 text-white' },
-  proximo:    { label: 'PRÓXIMO',    card: 'border-amber-400/80 bg-amber-400/10',     badge: 'bg-amber-400 text-black' },
-  pendiente:  { label: 'PENDIENTE',  card: 'border-border bg-card',                   badge: 'bg-muted text-muted-foreground' },
-  finalizado: { label: 'FINALIZADO', card: 'border-border bg-muted/40 opacity-70',    badge: 'bg-zinc-500 text-white' },
+  en_curso:   { label: 'EN CURSO',   card: 'border-emerald-500',      badge: 'bg-emerald-600 text-white' },
+  proximo:    { label: 'PRÓXIMO',    card: 'border-amber-400',        badge: 'bg-amber-400 text-black' },
+  pendiente:  { label: 'PENDIENTE',  card: 'border-border',           badge: 'bg-muted text-muted-foreground' },
+  finalizado: { label: 'FINALIZADO', card: 'border-border opacity-70', badge: 'bg-zinc-500 text-white' },
 };
+/**
+ * Fondo suave y semitransparente por DIVISIÓN (categoría + género). El índice lo da el backend
+ * (division_color, estable para el torneo): no depende de cancha, orden ni intercambios.
+ * Sin verdes ni amarillos (son de EN CURSO / PRÓXIMO). Transparencia → se lee igual en modo claro y oscuro.
+ */
+const PALETA = [
+  { bg: 'bg-sky-500/10',     dot: 'bg-sky-500' },
+  { bg: 'bg-violet-500/10',  dot: 'bg-violet-500' },
+  { bg: 'bg-orange-500/10',  dot: 'bg-orange-500' },
+  { bg: 'bg-pink-500/10',    dot: 'bg-pink-500' },
+  { bg: 'bg-cyan-500/10',    dot: 'bg-cyan-500' },
+  { bg: 'bg-indigo-500/10',  dot: 'bg-indigo-500' },
+  { bg: 'bg-rose-500/10',    dot: 'bg-rose-500' },
+  { bg: 'bg-teal-500/10',    dot: 'bg-teal-500' },
+  { bg: 'bg-fuchsia-500/10', dot: 'bg-fuchsia-500' },
+  { bg: 'bg-blue-500/10',    dot: 'bg-blue-500' },
+  { bg: 'bg-red-500/10',     dot: 'bg-red-500' },
+  { bg: 'bg-purple-500/10',  dot: 'bg-purple-500' },
+];
+const colorDiv = (p) => PALETA[(Number(p?.division_color) || 0) % PALETA.length];
 
 function Tarjeta({ p, seleccionado, puedeMover, onTocar, compacta = false }) {
   const e = ESTADO[p.estado] || ESTADO.pendiente;
+  const color = colorDiv(p);
   const tocable = puedeMover && p.intercambiable;
   return (
     <button type="button" onClick={() => onTocar?.(p)} disabled={!onTocar}
       aria-pressed={seleccionado} aria-label={`Partido ${p.numero}, ${p.cancha}, ${e.label}`}
-      className={`w-full min-w-0 text-left rounded-xl border-2 p-2.5 transition-shadow ${e.card}
+      className={`w-full min-w-0 text-left rounded-xl border-2 p-2.5 transition-shadow ${color.bg} ${e.card}
         ${seleccionado ? 'ring-4 ring-blue-500 border-blue-500' : ''} ${tocable ? 'hover:shadow-md cursor-pointer' : 'cursor-default'}`}>
       <div className="flex items-center justify-between gap-2">
         <span className="font-bold text-sm">Partido {p.numero}</span>
@@ -40,7 +62,7 @@ function Tarjeta({ p, seleccionado, puedeMover, onTocar, compacta = false }) {
         ) : <div className="italic text-muted-foreground">Parejas a definir (esperan resultados)</div>}
       </div>
       <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-        <span className="truncate">{p.division} · {p.instancia}</span>
+        <span className="truncate inline-flex items-center gap-1.5 min-w-0"><span className={`w-2 h-2 rounded-full shrink-0 ${color.dot}`} aria-hidden="true" /><span className="truncate"><strong className="font-semibold text-foreground/80">{p.division}</strong> · {p.instancia}</span></span>
         {!p.intercambiable && <Lock className="w-3 h-3 shrink-0" aria-label="No se puede mover" />}
       </div>
     </button>
@@ -176,6 +198,21 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
           {verProximos && !iniciado && <p className="text-xs text-muted-foreground">Los próximos se calculan cuando el torneo está iniciado.</p>}
         </section>
       )}
+
+      {/* Referencia de colores por división (el color también va escrito en cada tarjeta) */}
+      {(() => {
+        const divs = new Map();
+        for (const x of [...g.ordenes.flatMap(o => o.celdas.map(c => c.partido)), ...g.sin_programar]) if (x && !divs.has(x.division_clave)) divs.set(x.division_clave, x);
+        return divs.size > 1 && (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Colores por división">
+            {[...divs.values()].sort((a, b) => a.division_color - b.division_color).map(x => (
+              <li key={x.division_clave} className={`inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs ${colorDiv(x).bg}`}>
+                <span className={`w-2 h-2 rounded-full ${colorDiv(x).dot}`} aria-hidden="true" />{x.division}
+              </li>
+            ))}
+          </ul>
+        );
+      })()}
 
       {/* Grilla: orden por orden */}
       {!g.ordenes.length && <div className="card text-sm text-muted-foreground text-center py-8">Todavía no hay partidos programados: armá las zonas en "Partidos".</div>}

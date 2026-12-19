@@ -48,6 +48,7 @@
     "test:torneos:nombres": "node tests/torneos-nombres-categoria.e2e.js",
     "test:torneos:visibilidad": "node tests/torneos-visibilidad.e2e.js",
     "test:torneos:visibilidad:genero": "node tests/torneos-visibilidad-genero.e2e.js",
+    "test:torneos:reabrir-colores": "node tests/torneos-reabrir-colores.e2e.js",
     "test:torneos:grilla": "node tests/torneos-grilla.e2e.js"
   },
   "dependencies": {
