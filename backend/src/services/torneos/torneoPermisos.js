@@ -17,6 +17,7 @@ const PERMISOS = {
   'tournament.team.add_player': 'Agregar jugadores',
   'tournament.team.update_player': 'Modificar jugadores',
   'tournament.team.remove_player': 'Eliminar jugadores',
+  'tournament.play.manage': 'Iniciar el torneo y los partidos (grilla)',
 };
 
 /** Mapa { permiso: boolean } del usuario de la request. */

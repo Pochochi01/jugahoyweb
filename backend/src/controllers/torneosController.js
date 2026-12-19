@@ -398,6 +398,17 @@ async function ranking(req, res) {
 }
 
 /** POST /torneos/:torneoId/zonas/preview — vista previa de la siembra en serpiente (no guarda). */
+// ── Grilla de partidos (orden de juego general) ────────────────
+const grillaSvc = require('../services/torneos/grillaService');
+/** GET /torneos/:torneoId/grilla */
+async function grilla(req, res) { try { res.json(await grillaSvc.grilla(req.torneo)); } catch (err) { send(res, err); } }
+/** POST /torneos/:torneoId/grilla/intercambiar { a, b, posiciones? } */
+async function grillaIntercambiar(req, res) { try { res.json(await grillaSvc.intercambiar(req.torneo, req.body || {}, { usuario: autor(req) })); } catch (err) { send(res, err); } }
+/** POST /torneos/:torneoId/iniciar */
+async function iniciarTorneo(req, res) { try { res.json(await grillaSvc.iniciarTorneo(req.torneo, { usuario: autor(req) })); } catch (err) { send(res, err); } }
+/** POST /torneos/:torneoId/grilla/canchas/:fieldId/siguiente */
+async function iniciarSiguiente(req, res) { try { res.json(await grillaSvc.iniciarSiguiente(req.torneo, req.params.fieldId, { usuario: autor(req) })); } catch (err) { send(res, err); } }
+
 /** PUT /torneos/:torneoId/zonas/:zonaId/desempate { orden: [pareja_id…] } — Zona Única: sorteo manual del administrador. */
 async function desempateZona(req, res) {
   try { res.json(await svc.definirDesempate(req.torneo, req.params.zonaId, req.body?.orden, { usuario: autor(req) })); } catch (err) { send(res, err); }
@@ -467,4 +478,5 @@ module.exports = {
   list, get, create, update, remove, cambiarEstado, subirImagen,
   getCanchas, setCanchas, getSlots,
   generarZonas, borrarLlave, generarLlave, fixture, ranking, reprogramar, desempateZona,
+  grilla, grillaIntercambiar, iniciarTorneo, iniciarSiguiente,
 };

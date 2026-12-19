@@ -171,6 +171,11 @@ club.get ('/torneos/:torneoId/puntajes/historial',      requireClubAdmin, loadTo
 club.put  ('/torneos/:torneoId/partidos/:partidoId/programacion', loadTorneo, puede('tournament.match.reschedule'), torneos.reprogramar);
 club.patch('/torneos/:torneoId/partidos/:partidoId/reschedule',   loadTorneo, puede('tournament.match.reschedule'), torneos.reprogramar);
 club.get  ('/torneos/:torneoId/partidos/:partidoId/historial',    loadTorneo, torneos.historialPartido);
+// Grilla de partidos: orden de juego general (todas las divisiones), intercambio con 2 toques, inicio y avance por cancha
+club.get ('/torneos/:torneoId/grilla',                              loadTorneo, torneos.grilla);
+club.post('/torneos/:torneoId/grilla/intercambiar',                 loadTorneo, puede('tournament.match.reschedule'), torneos.grillaIntercambiar);
+club.post('/torneos/:torneoId/iniciar',                             loadTorneo, puede('tournament.play.manage'), torneos.iniciarTorneo);
+club.post('/torneos/:torneoId/grilla/canchas/:fieldId/siguiente',   loadTorneo, puede('tournament.play.manage'), torneos.iniciarSiguiente);
 
 // Editar plantel de una inscripción (pareja)
 const pl = '/torneos/:torneoId/parejas/:parejaId/jugadores';

@@ -1,13 +1,14 @@
 import { useState, useEffect, useCallback, Fragment } from 'react';
 import {
   ArrowLeft, Settings, MapPin, Users, CalendarDays, GitBranch, BarChart2, MessageCircle,
-  ImagePlus, ExternalLink, RefreshCw, Check, X, Pencil, Send, Smartphone, Download,
+  ImagePlus, ExternalLink, RefreshCw, Check, X, Pencil, Send, Smartphone, Download, LayoutGrid,
 } from 'lucide-react';
 import TorneoForm from './TorneoForm';
 import HorariosEditor from './HorariosEditor';
 import InscripcionForm from './InscripcionForm';
 import EstadoInscripciones from './EstadoInscripciones';
 import SorteoModal from './SorteoModal';
+import GrillaPartidos from './GrillaPartidos';
 import TelefonoEntidad from '../TelefonoEntidad';
 import CompartirMensaje from '../CompartirMensaje';
 import { TablaZona, PartidoRow, ZonaGrilla, Bracket, RankingJugadores, Cronograma, imprimirFixture } from './FixtureViews';
@@ -29,6 +30,7 @@ const SECCIONES = [
   { key: 'canchas',       label: 'Canchas',        icon: MapPin },
   { key: 'inscripciones', label: 'Inscripciones',  icon: Users },
   { key: 'fixture',       label: 'Partidos',       icon: CalendarDays },
+  { key: 'grilla',        label: 'Grilla de partidos', icon: LayoutGrid },
   { key: 'llave',         label: 'Llave',          icon: GitBranch },
   { key: 'posiciones',    label: 'Posiciones',     icon: BarChart2 },
   { key: 'comunicacion',  label: 'Comunicación',   icon: MessageCircle },
@@ -120,6 +122,7 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
       {seccion === 'canchas'       && <CanchasSeccion svc={svc} torneo={torneo} />}
       {seccion === 'inscripciones' && <InscripcionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} permisos={permisos} />}
       {seccion === 'fixture'       && categoria && <PartidosSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisos} />}
+      {seccion === 'grilla'        && <GrillaPartidos svc={svc} torneo={torneo} permisos={permisos} onChange={recargar} />}
       {seccion === 'llave'         && categoria && <LlaveSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisos} />}
       {seccion === 'posiciones'    && categoria && <PosicionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} admin={admin} />}
       {seccion === 'comunicacion'  && <ComunicacionSeccion svc={svc} torneo={torneo} />}

@@ -20,6 +20,8 @@ const TorneoPartido = sequelize.define('TorneoPartido', {
   perdedor_partido_id: { type: DataTypes.INTEGER, allowNull: true },
   perdedor_slot: { type: DataTypes.TINYINT, allowNull: true },
   // Relámpago todos contra todos (zona de 5): partido compensatorio → puntúa solo para el rival
+  // EN CURSO desde este momento hasta que el partido tiene resultado (estado jugado / walkover)
+  iniciado_at:    { type: DataTypes.DATE, allowNull: true },
   compensatorio:  { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   puntua_pareja1: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   puntua_pareja2: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },

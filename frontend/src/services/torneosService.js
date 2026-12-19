@@ -120,6 +120,11 @@ export function torneosStaff(client, cid) {
     historialPartido: (tid, pid) => client.get(`${t(tid)}/partidos/${pid}/historial`),
     // Permisos granulares del usuario actual (reprogramar, editar plantel…)
     permisos:      ()          => client.get(`${b}/torneos-permisos`),
+    // Grilla de partidos (orden de juego general): ver, intercambiar con 2 toques, iniciar torneo y avanzar por cancha
+    grilla:            (tid)          => client.get(`${t(tid)}/grilla`),
+    grillaIntercambiar:(tid, d)       => client.post(`${t(tid)}/grilla/intercambiar`, d),
+    iniciarTorneo:     (tid)          => client.post(`${t(tid)}/iniciar`),
+    iniciarSiguiente:  (tid, fieldId) => client.post(`${t(tid)}/grilla/canchas/${fieldId}/siguiente`),
     // Editar plantel de una inscripción (pareja)
     plantel:          (tid, pid)         => client.get(`${t(tid)}/parejas/${pid}/jugadores`),
     plantelAgregar:   (tid, pid, d)      => client.post(`${t(tid)}/parejas/${pid}/jugadores`, d),
