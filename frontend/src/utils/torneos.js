@@ -30,6 +30,20 @@ export const money = (n) => '$' + Number(n || 0).toLocaleString('es-AR');
 
 export const fechaCorta = (f) => !f ? '' : new Date(`${f}T12:00:00`).toLocaleDateString('es-AR', { weekday: 'short', day: 'numeric', month: 'short' });
 
+/**
+ * Horario de un partido (columna TIME "HH:MM[:SS]" de torneo_partidos, hora local del complejo): "19:30 hs".
+ * Se formatea como texto, sin Date ni conversiones UTC. Sin dato válido → null (la UI muestra "Horario sin asignar").
+ */
+export const horaHs = (h) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(h ?? ''));
+  return m ? `${m[1].padStart(2, '0')}:${m[2]} hs` : null;
+};
+/** Fecha DATEONLY "2026-12-20" → "20/12/2026" (texto, sin zona horaria). Inválida → ''. */
+export const fechaNum = (f) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(f ?? ''));
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+};
+
 /** "6-3  7-6(5)": en un 7-6 se muestra entre paréntesis los puntos del perdedor del tie-break. */
 export const setsTxt = (sets, tbs = []) =>
   (sets || []).map(([a, b], i) => `${a}-${b}${tbs?.[i] ? `(${Math.min(...tbs[i])})` : ''}`).join('  ');

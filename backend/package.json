@@ -55,7 +55,8 @@
     "test:torneos:grilla:resultado": "node tests/torneos-grilla-resultado.e2e.js",
     "test:torneos:publico:grilla": "node tests/torneos-publico-grilla.e2e.js",
     "test:torneos:traslado": "node tests/torneos-traslado-pareja.e2e.js",
-    "test:torneos:grilla:proximos": "node tests/torneos-grilla-proximos.e2e.js"
+    "test:torneos:grilla:proximos": "node tests/torneos-grilla-proximos.e2e.js",
+    "test:torneos:grilla:horario": "node tests/torneos-grilla-horario.e2e.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.24",

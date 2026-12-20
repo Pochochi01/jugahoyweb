@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Play, Eye, EyeOff, RefreshCw, Lock, ArrowLeftRight, ArrowRight, X, Undo2, SkipForward, MoveRight, Sparkles, Ban } from 'lucide-react';
-import { errMsg, fechaCorta } from '../../utils/torneos';
+import { Clock, MapPin, Play, Eye, EyeOff, RefreshCw, Lock, ArrowLeftRight, ArrowRight, X, Undo2, SkipForward, MoveRight, Sparkles, Ban } from 'lucide-react';
+import { errMsg, fechaCorta, horaHs, fechaNum, setsTxt } from '../../utils/torneos';
 import ResultadoModal from './ResultadoModal';
 import { proximosDe } from '../../utils/grillaProximos';
 
@@ -62,7 +62,7 @@ function VistaProximos({ g, division, onDivision, iniciado }) {
       </div>
       {lista.length ? (
         <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))' }}>
-          {lista.map(p => <Tarjeta key={p.id} p={p} />)}
+          {lista.map(p => <Tarjeta key={p.id} p={p} compacta />)}
         </div>
       ) : (
         <div className="card text-sm text-muted-foreground text-center py-8">
@@ -75,6 +75,24 @@ function VistaProximos({ g, division, onDivision, iniciado }) {
   );
 }
 
+/**
+ * Horario asignado (destacado) + cancha. Datos reales del partido (fecha DATEONLY + hora TIME, hora local):
+ * se muestran como texto, sin conversiones de zona horaria. Reprogramado → es el valor vigente de la fila.
+ * Sin hora → "Horario sin asignar" (nunca undefined / Invalid Date).
+ */
+export function HorarioCancha({ p, conFecha = false, className = '' }) {
+  const h = horaHs(p.hora);
+  return (
+    <div className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs min-w-0 ${className}`}>
+      <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-bold tabular-nums ${h ? 'bg-foreground/10 text-foreground' : 'text-muted-foreground italic font-normal'}`}>
+        <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        {h ? <>{conFecha && p.fecha && <span className="font-medium">{fechaNum(p.fecha)} ·</span>} {h}</> : 'Horario sin asignar'}
+      </span>
+      {p.cancha && <span className="inline-flex items-center gap-1 text-muted-foreground min-w-0"><MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{p.cancha}</span></span>}
+    </div>
+  );
+}
+
 function Tarjeta({ p, seleccion = 0, puedeMover, onTocar, compacta = false }) {
   const e = ESTADO[p.estado] || ESTADO.pendiente;
   const col = colorDiv(p);
@@ -83,7 +101,7 @@ function Tarjeta({ p, seleccion = 0, puedeMover, onTocar, compacta = false }) {
   // Selección: anillo NEUTRO (negro / blanco en oscuro) + número 1 / 2, distinto de los colores de división
   return (
     <button type="button" onClick={() => onTocar?.(p)} disabled={!onTocar}
-      aria-pressed={seleccion > 0} aria-label={`Partido ${p.numero}, ${p.division}, ${p.cancha}, orden ${p.orden}, ${e.label}${seleccion ? `, seleccionado ${seleccion}º` : ''}${cargable ? ', tocar para cargar el resultado' : ''}`}
+      aria-pressed={seleccion > 0} aria-label={`Partido ${p.numero}, ${p.division}, ${horaHs(p.hora) || 'horario sin asignar'}, ${p.cancha || 'sin cancha'}, orden ${p.orden}, ${e.label}${seleccion ? `, seleccionado ${seleccion}º` : ''}${cargable ? ', tocar para cargar el resultado' : ''}`}
       style={{ backgroundColor: col.fondo }}
       className={`relative w-full min-w-0 text-left rounded-xl border-2 pl-4 pr-2.5 py-2.5 overflow-hidden transition-shadow touch-manipulation ${e.card}
         ${seleccion ? 'ring-4 ring-offset-2 ring-offset-background ring-foreground' : ''} ${tocable ? 'hover:shadow-md cursor-pointer' : 'cursor-default'}`}>
@@ -91,13 +109,15 @@ function Tarjeta({ p, seleccion = 0, puedeMover, onTocar, compacta = false }) {
       {seleccion > 0 && <span className="absolute top-1 right-1 z-10 w-6 h-6 rounded-full bg-foreground text-background text-xs font-black flex items-center justify-center" aria-hidden="true">{seleccion}</span>}
       <div className={`flex items-center justify-between gap-2 ${seleccion ? 'pr-6' : ''}`}>
         <span className="font-bold text-sm">Partido {p.numero}</span>
-        <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 ${e.badge}`}>{e.label}</span>
+        <span className="flex items-center gap-1 shrink-0">
+          {!p.intercambiable && !cargable && <Lock className="w-3 h-3 text-muted-foreground" aria-label="No se puede mover" />}
+          <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 ${e.badge}`}>{e.label}</span>
+        </span>
       </div>
       <div className="mt-1 flex items-center gap-1.5 min-w-0">
         <EtiquetaDiv p={p} className="shrink min-w-0" />
         <span className="text-[11px] font-semibold text-foreground/80 truncate">{p.instancia}</span>
       </div>
-      {!compacta && <div className="text-[11px] text-muted-foreground mt-0.5 truncate">{p.cancha} · Orden {p.orden} · {p.hora?.slice(0, 5)} hs</div>}
       <div className="mt-1.5 text-[13px] leading-snug space-y-0.5 min-w-0">
         {p.habilitado ? (
           <>
@@ -107,8 +127,11 @@ function Tarjeta({ p, seleccion = 0, puedeMover, onTocar, compacta = false }) {
           </>
         ) : <div className="italic text-muted-foreground">Parejas a definir (esperan resultados)</div>}
       </div>
+      {p.resultado && (
+        <div className="mt-1 text-xs font-bold tabular-nums">{p.resultado.walkover ? 'W.O.' : setsTxt(p.resultado.sets, p.resultado.tie_breaks)}</div>
+      )}
+      <HorarioCancha p={p} conFecha={compacta} />
       {cargable && <div className="mt-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold text-center py-1.5">Cargar resultado</div>}
-      {!p.intercambiable && !cargable && <Lock className="absolute bottom-2 right-2 w-3 h-3 text-muted-foreground" aria-label="No se puede mover" />}
     </button>
   );
 }
@@ -435,7 +458,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
         <section className="space-y-2">
           <h3 className="text-sm font-bold">Sin programar ({g.sin_programar.length})</h3>
           <p className="text-xs text-muted-foreground">No tienen cancha ni horario: programalos desde "Partidos" para que entren en la grilla.</p>
-          <ul className="text-sm space-y-1">{g.sin_programar.map(p => <li key={p.id} className="break-words">{p.division} · {p.instancia}: {p.habilitado ? `${p.pareja1} vs ${p.pareja2}` : 'parejas a definir'}</li>)}</ul>
+          <ul className="text-sm space-y-1">{g.sin_programar.map(p => <li key={p.id} className="break-words">{p.division} · {p.instancia}: {p.habilitado ? `${p.pareja1} vs ${p.pareja2}` : 'parejas a definir'} · <span className="italic text-muted-foreground">Horario sin asignar</span></li>)}</ul>
         </section>
       )}
       </>}

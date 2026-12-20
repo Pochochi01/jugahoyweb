@@ -1,4 +1,4 @@
-import { ESTADO, colorDiv, EtiquetaDiv } from './GrillaPartidos';
+import { ESTADO, colorDiv, EtiquetaDiv, HorarioCancha } from './GrillaPartidos';
 import { fechaCorta, setsTxt } from '../../utils/torneos';
 
 /**
@@ -21,7 +21,7 @@ function Pareja({ nombre, gano }) {
   return <div className={`text-sm leading-snug break-words ${gano ? 'font-bold' : ''}`}>{nombre || <span className="text-muted-foreground italic">A definir</span>}{gano && ' ✓'}</div>;
 }
 
-function TarjetaPublica({ p }) {
+function TarjetaPublica({ p, conFecha = false }) {
   const e = ESTADO[p.estado] || ESTADO.pendiente;
   const col = colorDiv(p);
   return (
@@ -30,13 +30,14 @@ function TarjetaPublica({ p }) {
       <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
         <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${e.badge}`}>{e.label}</span>
         <EtiquetaDiv p={p} />
-        <span className="text-[11px] text-muted-foreground ml-auto">#{p.numero} · {p.cancha}</span>
+        <span className="text-[11px] text-muted-foreground ml-auto">Partido {p.numero}</span>
       </div>
       <div className="text-[11px] text-muted-foreground mb-1 truncate">{p.instancia}</div>
       <Pareja nombre={p.pareja1} gano={p.resultado?.ganador === 1} />
       <div className="text-[11px] text-muted-foreground">vs</div>
       <Pareja nombre={p.pareja2} gano={p.resultado?.ganador === 2} />
       <Resultado p={p} />
+      <HorarioCancha p={p} conFecha={conFecha} />
     </div>
   );
 }
@@ -55,7 +56,7 @@ export default function GrillaPublica({ data }) {
       {enJuego.length > 0 && (
         <section className="space-y-2">
           <h3 className="font-semibold">En juego ahora</h3>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">{enJuego.map(x => <TarjetaPublica key={x.partido.id} p={x.partido} />)}</div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">{enJuego.map(x => <TarjetaPublica key={x.partido.id} p={x.partido} conFecha />)}</div>
         </section>
       )}
       {data.ordenes.map(o => {
