@@ -239,3 +239,14 @@ Test: `npm run test:torneos:grilla:resultado`.
   relámpago todos contra todos admite zonas de hasta 5.
 - Auditoría: `torneo_zona_historial` con `metodo='traslado_pareja'` y los partidos reemplazados (con horarios).
 - Test: `npm run test:torneos:traslado`.
+
+## Ver próximos partidos
+
+- Muestra SOLO los partidos con estado de grilla `'proximo'` (lo calcula `grillaService`: el primero sin
+  terminar ni iniciar de cada cancha, con el torneo iniciado). En la base no existe un estado "próximo"
+  (`torneo_partidos.estado` = pendiente / programado / jugado / walkover), así que nunca se usa la fecha
+  ni la falta de resultado. Filtro: `frontend/src/utils/grillaProximos.js` (`proximosDe`).
+- Mientras está activa, se ocultan la grilla completa, el panel "En curso" y "Sin programar".
+  Filtro opcional por categoría. Vacío → "No hay próximos partidos disponibles".
+- Se actualiza con la recarga automática de la grilla (cada 20 s) y al guardar resultados / iniciar partidos.
+- Test: `npm run test:torneos:grilla:proximos`.

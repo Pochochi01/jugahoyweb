@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Play, Eye, EyeOff, RefreshCw, Lock, ArrowLeftRight, ArrowRight, X, Undo2, SkipForward, MoveRight, Sparkles, Ban } from 'lucide-react';
 import { errMsg, fechaCorta } from '../../utils/torneos';
 import ResultadoModal from './ResultadoModal';
+import { proximosDe } from '../../utils/grillaProximos';
 
 /**
  * Grilla de partidos: orden de juego general del torneo (todas las divisiones juntas).
@@ -43,6 +44,36 @@ export const EtiquetaDiv = ({ p, className = '' }) => {
   const col = colorDiv(p);
   return <span className={`inline-block max-w-full truncate rounded px-1.5 py-0.5 text-[11px] font-bold text-white ${className}`} style={{ backgroundColor: col.c }}>{p.division}</span>;
 };
+
+function VistaProximos({ g, division, onDivision, iniciado }) {
+  const todos = proximosDe(g);
+  const lista = proximosDe(g, division);
+  const divisiones = [...new Map(g.ordenes.flatMap(o => o.celdas.map(c => c.partido)).filter(Boolean).map(p => [p.division_clave, p.division])).entries()];
+  return (
+    <section className="space-y-2" aria-label="Próximos partidos">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-semibold text-sm flex-1 min-w-0">Próximos partidos ({lista.length})</h3>
+        {divisiones.length > 1 && (
+          <select className="input min-h-[44px] text-base sm:text-sm w-full sm:w-auto" value={division} onChange={e => onDivision(e.target.value)} aria-label="Filtrar por categoría">
+            <option value="">Todas las categorías</option>
+            {divisiones.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+          </select>
+        )}
+      </div>
+      {lista.length ? (
+        <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))' }}>
+          {lista.map(p => <Tarjeta key={p.id} p={p} />)}
+        </div>
+      ) : (
+        <div className="card text-sm text-muted-foreground text-center py-8">
+          No hay próximos partidos disponibles
+          {!iniciado && <div className="text-xs pt-1">Los próximos se calculan cuando el torneo está iniciado.</div>}
+          {iniciado && division && todos.length > 0 && <div className="text-xs pt-1">Hay {todos.length} en otras categorías.</div>}
+        </div>
+      )}
+    </section>
+  );
+}
 
 function Tarjeta({ p, seleccion = 0, puedeMover, onTocar, compacta = false }) {
   const e = ESTADO[p.estado] || ESTADO.pendiente;
@@ -125,6 +156,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
   const [optim, setOptim] = useState(null);       // vista previa de "Optimizar"
   const [cargando, setCargando] = useState(null); // partido EN CURSO con el modal de resultado abierto
   const [verProximos, setVerProximos] = useState(false);
+  const [divProx, setDivProx] = useState('');      // filtro de división dentro de "Ver próximos"
   const [aviso, setAviso] = useState(null);       // { tipo, texto, deshacer? }
   const [ocupado, setOcupado] = useState(false);
   const timer = useRef(null);
@@ -340,12 +372,14 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
       )}
 
       {/* En curso y próximos por cancha */}
-      {(verProximos || iniciado) && (
+      {verProximos && <VistaProximos g={g} division={divProx} onDivision={setDivProx} iniciado={iniciado} />}
+
+      {!verProximos && iniciado && (
         <section className="space-y-2" aria-label="Partidos en curso y próximos">
-          <h3 className="font-semibold text-sm">{verProximos ? 'En curso y próximos por cancha' : 'En curso'}</h3>
+          <h3 className="font-semibold text-sm">En curso</h3>
           <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))' }}>
             {g.canchas.map((c, i) => {
-              const ec = g.en_curso[i]?.partido, px = g.proximos[i]?.partido;
+              const ec = g.en_curso[i]?.partido;
               return (
                 <div key={c.field_id} className="rounded-xl border border-border p-2 space-y-2 min-w-0">
                   <div className="flex items-center justify-between gap-2">
@@ -355,17 +389,15 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
                     )}
                   </div>
                   {ec ? <Tarjeta p={ec} compacta onTocar={abrirResultado} /> : <div className="text-xs text-muted-foreground rounded-lg border border-dashed border-border px-2 py-3 text-center">{iniciado ? 'Cancha libre' : 'Sin iniciar'}</div>}
-                  {verProximos && (px ? <Tarjeta p={px} compacta /> : <div className="text-xs text-muted-foreground px-2">Sin próximos en esta cancha</div>)}
                 </div>
               );
             })}
           </div>
-          {verProximos && !iniciado && <p className="text-xs text-muted-foreground">Los próximos se calculan cuando el torneo está iniciado.</p>}
         </section>
       )}
 
       {/* Referencia de colores por división (el color también va escrito en cada tarjeta) */}
-      {(() => {
+      {!verProximos && (() => {
         const divs = new Map();
         for (const x of [...g.ordenes.flatMap(o => o.celdas.map(c => c.partido)), ...g.sin_programar]) if (x && !divs.has(x.division_clave)) divs.set(x.division_clave, x);
         return divs.size > 1 && (
@@ -378,6 +410,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
       })()}
 
       {/* Grilla: orden por orden */}
+      {!verProximos && <>
       {!g.ordenes.length && <div className="card text-sm text-muted-foreground text-center py-8">Todavía no hay slots: asigná canchas y horarios al torneo.</div>}
       {g.ordenes.some(o => !o.con_partidos) && (
         <label className="flex items-center gap-2 text-xs text-muted-foreground min-h-[44px] w-fit cursor-pointer">
@@ -405,6 +438,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
           <ul className="text-sm space-y-1">{g.sin_programar.map(p => <li key={p.id} className="break-words">{p.division} · {p.instancia}: {p.habilitado ? `${p.pareja1} vs ${p.pareja2}` : 'parejas a definir'}</li>)}</ul>
         </section>
       )}
+      </>}
     </div>
   );
 }
