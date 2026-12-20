@@ -98,6 +98,7 @@ export function torneosStaff(client, cid) {
     // Fixture y resultados
     previewZonas:  (tid, d)    => client.post(`${t(tid)}/zonas/preview`, d),   // siembra en serpiente, sin guardar
     generarZonas:  (tid, d)    => client.post(`${t(tid)}/zonas/generar`, d),
+    intercambiarParejasZona: (tid, d) => client.post(`${t(tid)}/zonas/intercambiar-parejas`, d),   // { pareja_a, pareja_b }
     generarLlave:  (tid, d)    => client.post(`${t(tid)}/llave/generar`, d),
     // Zona Única: sorteo manual del administrador (orden de las parejas empatadas)
     desempate:     (tid, zonaId, orden) => client.put(`${t(tid)}/zonas/${zonaId}/desempate`, { orden }),
@@ -123,6 +124,8 @@ export function torneosStaff(client, cid) {
     // Grilla de partidos (orden de juego general): ver, intercambiar con 2 toques, iniciar torneo y avanzar por cancha
     grilla:            (tid, o = {})  => client.get(`${t(tid)}/grilla${o.todas ? '?todas=1' : ''}`),
     grillaIntercambiar:(tid, d)       => client.post(`${t(tid)}/grilla/intercambiar`, d),
+    grillaMover:       (tid, d)       => client.post(`${t(tid)}/grilla/mover`, d),        // a un slot vacío
+    grillaOptimizar:   (tid, aplicar) => client.post(`${t(tid)}/grilla/optimizar`, { aplicar }),   // aplicar=false: vista previa
     iniciarTorneo:     (tid)          => client.post(`${t(tid)}/iniciar`),
     iniciarSiguiente:  (tid, fieldId) => client.post(`${t(tid)}/grilla/canchas/${fieldId}/siguiente`),
     // Editar plantel de una inscripción (pareja)

@@ -156,6 +156,7 @@ club.get ('/torneos/:torneoId/inscripciones/auditoria', loadTorneo, inscr.audito
 // Fixture
 club.post('/torneos/:torneoId/zonas/preview',           loadTorneo, torneos.previewZonas);   // siembra en serpiente, sin guardar
 club.post('/torneos/:torneoId/zonas/generar',           loadTorneo, torneos.generarZonas);
+club.post('/torneos/:torneoId/zonas/intercambiar-parejas', loadTorneo, torneos.intercambiarParejasZona);   // mismo permiso que armar las zonas
 club.get ('/torneos/:torneoId/zonas/historial',         loadTorneo, torneos.historialZonas);
 club.put ('/torneos/:torneoId/zonas/:zonaId/desempate', requireClubAdmin, loadTorneo, torneos.desempateZona);   // Zona Única: sorteo manual (administrador)
 club.post('/torneos/:torneoId/llave/generar',           loadTorneo, torneos.generarLlave);
@@ -174,6 +175,8 @@ club.get  ('/torneos/:torneoId/partidos/:partidoId/historial',    loadTorneo, to
 // Grilla de partidos: orden de juego general (todas las divisiones), intercambio con 2 toques, inicio y avance por cancha
 club.get ('/torneos/:torneoId/grilla',                              loadTorneo, torneos.grilla);
 club.post('/torneos/:torneoId/grilla/intercambiar',                 loadTorneo, puede('tournament.match.reschedule'), torneos.grillaIntercambiar);
+club.post('/torneos/:torneoId/grilla/mover',                        loadTorneo, puede('tournament.match.reschedule'), torneos.grillaMover);
+club.post('/torneos/:torneoId/grilla/optimizar',                    loadTorneo, puede('tournament.match.reschedule'), torneos.grillaOptimizar);
 club.post('/torneos/:torneoId/iniciar',                             loadTorneo, puede('tournament.play.manage'), torneos.iniciarTorneo);
 club.post('/torneos/:torneoId/grilla/canchas/:fieldId/siguiente',   loadTorneo, puede('tournament.play.manage'), torneos.iniciarSiguiente);
 

@@ -146,3 +146,44 @@ turquesa, fucsia, pizarra, bordó), franja izquierda sólida + fondo al ~12% + e
 Índice `division_color` del backend (sin cambios). Desde la división 13, el color se repite con franja rayada.
 
 Test: `npm run test:torneos:grilla:orden`.
+
+## Slots, mover a slot vacío, optimizar e intercambio de parejas entre zonas
+
+### Slots en la grilla (`GET /grilla`)
+Se muestran TODOS los turnos posibles: `fx.generarSlots` (canchas cedidas × franjas de `torneo_canchas.disponibilidad_horaria`
+× `duracion_partido`, la misma función que arma el fixture). Cada celda trae `slot.estado`:
+`libre` · `ocupado` (partido del torneo, también de divisiones ocultas o de otro horario que lo cubre) ·
+`bloqueado` (agenda del complejo: reservas, clases, otros torneos — `ocupacionExterna()`, extraída de `slotsDisponibles()`) ·
+`no_disponible` (fuera de la franja de esa cancha). Nuevos campos: `ordenes[].con_partidos`, `celdas[].fecha/hora/slot`,
+`slots {total, libres, ocupados, bloqueados}`. `orden` pasa a ser el número de horario de la grilla completa.
+
+### Mover (`POST /grilla/mover { partido_id, field_id, fecha, hora, posicion }`)
+Permiso `tournament.match.reschedule` + granulares `change_date/time/court` (los de la reprogramación manual).
+Transacción con lock del torneo (serializa mover / intercambiar / optimizar) y del partido. Valida: partido del torneo,
+no finalizado ni en curso (`FINALIZADO` / `EN_CURSO`), posición vista (`CONFLICTO`), cancha cedida, slot dentro de la
+franja y sin ocupación ajena (`SLOT_NO_DISPONIBLE`), sin otro partido del torneo (`SLOT_OCUPADO`), dependencias
+(`DEPENDENCIA`) y parejas sin superposición con descanso mínimo (`PAREJA_OCUPADA`). Renumera la zona y re-escribe la
+agenda general (libera el turno viejo). Auditoría en `torneo_reprogramaciones`.
+
+### Optimizar (`POST /grilla/optimizar { aplicar }`)
+`aplicar:false` = vista previa. Re-distribuye los partidos de ZONA movibles (no finalizados ni en curso, programados o no)
+con `fx.programar` sobre todos los slots libres; fijos: finalizados, en curso y llave. Si el torneo arrancó, nada antes
+del último partido iniciado. Solo aplica si mejora (más programados, o termina antes / más compacto) y nunca deja sin
+horario a un partido que lo tenía.
+
+### Algoritmo de distribución (`fx.programar`)
+Antes: cada partido tomaba su primer slot posible. Ahora: se recorren los slots en orden cronológico y por cancha, y
+cada slot libre toma el primer partido compatible de la lista de prioridad (más restringido primero / orden de zona en
+relámpago / dependencias). Pasada 1 dentro de preferencias horarias; pasada 2 el resto (fuera_preferencia). Respeta
+descanso, dependencias, `minDe`/`minAbs`, `usados` y la agenda. Los huecos quedan solo cuando ningún partido pendiente
+puede jugarse ahí.
+
+### Intercambio de parejas entre zonas (`POST /zonas/intercambiar-parejas { pareja_a, pareja_b }`)
+`services/torneos/zonasIntercambio.js`. La unidad es la PAREJA. Misma división, zonas distintas, llave sin generar y sin
+partidos jugados / en curso / con resultado en esas dos zonas (`OTRA_DIVISION`, `MISMA_ZONA`, `LLAVE_GENERADA`,
+`CON_RESULTADOS`). Cada pareja toma el lugar de la otra: `zona_id` y `numero_zona` intercambiados, en los partidos de la
+Zona A X→Y y en los de la Zona B Y→X (fecha, hora y cancha se conservan), sorteo/desempate de la zona remapeados, tablas
+recalculadas, `fuera_preferencia` recalculado e informado. Auditoría en `torneo_zonas_historial` (`metodo = intercambio_parejas`).
+Mismo permiso que armar zonas (acceso al módulo del club).
+
+Test: `npm run test:torneos:grilla:slots`.

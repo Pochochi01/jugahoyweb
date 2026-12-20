@@ -459,28 +459,45 @@ function programar(partidos, slots, parejas, opts = {}) {
   const conDeps = partidos.some(p => p.despuesDe?.length);
   const orden = conDeps || secuencial ? partidos : [...partidos].sort((a, b) => candidatos(a) - candidatos(b));
 
-  for (const p of orden) {
-    // No antes de que terminen (con descanso) los partidos que lo alimentan
+  // ── Distribución COMPACTA (slot por slot) ──
+  // Se recorren los slots en orden cronológico (y por cancha) y cada slot libre toma el primer partido
+  // compatible de la lista de prioridad. Así se completan todas las canchas de un horario antes de pasar
+  // al siguiente y no quedan huecos mientras haya partidos que podían jugarse ahí. (Antes cada partido
+  // tomaba su primer slot posible: si uno no entraba por descanso/dependencia, su lugar quedaba vacío.)
+  // Pasada 1: solo slots dentro de las preferencias horarias de ambas parejas.
+  // Pasada 2: lo que quedó, en cualquier slot libre (fuera_preferencia = true).
+  const pendientes = [...orden];
+  const enLote = new Set(partidos.map(p => p.key));
+  const habilitado = (p) => {
+    // Relámpago: el partido entra solo cuando el anterior de su zona ya tiene horario (P1 ≤ P2 ≤ …)
+    if (secuencial && p.zona_id != null && pendientes.find(q => q.zona_id === p.zona_id) !== p) return false;
+    // Dependencias: espera a que estén programados los partidos que lo alimentan (si están en este lote)
+    return (p.despuesDe || []).every(dep => !enLote.has(dep) || asignado.get(dep));
+  };
+  const desdeDe = (p) => {
     let desde = minDe(p);
-    // Relámpago: nunca antes que el partido anterior de su zona
     if (secuencial && p.zona_id != null && ultimoDelGrupo.has(p.zona_id)) desde = Math.max(desde, ultimoDelGrupo.get(p.zona_id));
     for (const dep of p.despuesDe || []) {
       const d = asignado.get(dep);
       if (d) desde = Math.max(desde, d.abs + (slots[0]?.dur || 90) + descanso);
     }
-    const ok = (s) => s.abs >= desde && libre(s)
-      && [p.pareja1_id, p.pareja2_id].every(pid => pid == null || sinChoque(pid, s));
-
-    const preferido = slots.find(s => ok(s)
-      && encajaPreferencia(parejas.get(p.pareja1_id), s)
-      && encajaPreferencia(parejas.get(p.pareja2_id), s));
-    if (preferido) { reservar(p, preferido, false); continue; }
-
-    const cualquiera = slots.find(ok);
-    if (cualquiera) { reservar(p, cualquiera, true); continue; }
-
-    asignado.set(p.key, null); // sin lugar: el organizador lo programa a mano
+    return desde;
+  };
+  const entra = (p, s) => s.abs >= desdeDe(p) && [p.pareja1_id, p.pareja2_id].every(pid => pid == null || sinChoque(pid, s));
+  const prefiere = (p, s) => encajaPreferencia(parejas.get(p.pareja1_id), s) && encajaPreferencia(parejas.get(p.pareja2_id), s);
+  // Sin ningún slot preferido posible: compite desde la 1ª pasada (igual va a quedar fuera de preferencia)
+  const sinPreferibles = new Set(partidos.filter(p => !slots.some(s => prefiere(p, s))).map(p => p.key));
+  for (const soloPreferidos of [true, false]) {
+    for (const s of slots) {
+      if (!pendientes.length) break;
+      if (!libre(s)) continue;
+      const i = pendientes.findIndex(p => habilitado(p) && entra(p, s) && (!soloPreferidos || sinPreferibles.has(p.key) || prefiere(p, s)));
+      if (i < 0) continue;
+      const [p] = pendientes.splice(i, 1);
+      reservar(p, s, !prefiere(p, s));
+    }
   }
+  for (const p of pendientes) asignado.set(p.key, null);   // sin lugar: el organizador lo programa a mano
   return asignado;
 }
 

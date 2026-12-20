@@ -16,6 +16,7 @@
  *
  * Acciones (todas en transacción, con lock de filas):
  *   intercambiar(a, b)   cambia cancha + día + hora entre dos partidos pendientes (2 toques)
+ *   mover(partido, slot) lleva un partido a un slot VACÍO (cancha + día + hora)
  *   iniciarTorneo()      idempotente: marca el torneo iniciado y arranca un partido por cancha
  *   iniciarSiguiente()   cancha libre → arranca su siguiente partido habilitado (acción explícita)
  */
@@ -25,6 +26,7 @@ const fx = require('./fixtureService');
 const dv = require('./divisiones');
 const notifier = require('./torneoNotifier');
 const visibilidad = require('./visibilidad');
+const fmt = require('./formatoPartido');
 
 const httpError = (status, message, extra) => Object.assign(new Error(message), { status }, extra);
 const svc = () => require('./torneoService');
@@ -32,6 +34,7 @@ const FINALES = ['jugado', 'walkover'];
 const finalizado = (p) => FINALES.includes(p.estado);
 const enCurso = (p) => Boolean(p.iniciado_at) && !finalizado(p);
 const habilitado = (p) => Boolean(p.pareja1_id && p.pareja2_id) && !p.es_bye;
+const h5 = (h) => String(h || '').slice(0, 5);
 const RONDA = { zona: 'Zona', '16avos': '16avos', octavos: 'Octavos', cuartos: 'Cuartos', semifinal: 'Semifinal', final: 'Final' };
 
 /** Canchas del torneo (cedidas), ordenadas por nombre natural (C1, C2, … C10). */
@@ -82,8 +85,32 @@ async function grilla(torneo, { todas = false } = {}) {
   const iCancha = new Map(canchas.map((c, i) => [c.field_id, i]));
   const programados = partidos.filter(p => p.fecha && p.hora && p.field_id)
     .sort((a, b) => `${a.fecha} ${a.hora}`.localeCompare(`${b.fecha} ${b.hora}`) || (iCancha.get(a.field_id) - iCancha.get(b.field_id)));
-  const claves = [...new Set(programados.map(p => `${p.fecha} ${p.hora}`))];
   const numero = new Map(programados.map((p, i) => [p.id, i + 1]));
+
+  // ── Slots: TODOS los turnos posibles (canchas cedidas × franjas × duración del partido) ──
+  // base     = turnos dentro de la disponibilidad cedida (fx.generarSlots, la misma que arma el fixture)
+  // libres   = base sin la ocupación ajena (reservas, clases, otros torneos) → lo demás es BLOQUEADO
+  const dur = Number(torneo.duracion_partido) || 90;
+  const abs = absDe(torneo);
+  const cedidas = await m.TorneoCancha.findAll({ where: { torneo_id: torneo.id } });
+  const kSlot = (f, fecha, hora) => `${f}|${fecha}|${h5(hora)}`;
+  const base = fx.generarSlots(cedidas, torneo, []);
+  const enBase = new Set(base.map(x => kSlot(x.field_id, x.fecha, x.hora)));
+  const libresExt = new Set(fx.generarSlots(cedidas, torneo, await svc().ocupacionExterna(torneo, cedidas)).map(x => kSlot(x.field_id, x.fecha, x.hora)));
+  // Ocupación propia: TODOS los partidos programados del torneo (también los de divisiones ocultas)
+  const propios = (await m.TorneoPartido.findAll({ where: { torneo_id: torneo.id, es_bye: false, fecha: { [Op.ne]: null }, field_id: { [Op.ne]: null } }, attributes: ['id', 'field_id', 'fecha', 'hora'], raw: true }))
+    .map(p => ({ id: p.id, field_id: p.field_id, ini: abs(p.fecha, p.hora) }));
+  // Filas = horarios de los slots + horarios de partidos programados fuera de la grilla teórica
+  const claves = [...new Set([...base.map(x => `${x.fecha} ${h5(x.hora)}`), ...programados.map(p => `${p.fecha} ${h5(p.hora)}`)])].sort();
+  const enCelda = new Map(programados.map(p => [kSlot(p.field_id, p.fecha, p.hora), p]));
+  const estadoSlot = (fieldId, fecha, hora) => {
+    const t = abs(fecha, hora);
+    const occ = propios.find(o => o.field_id === fieldId && o.ini < t + dur && t < o.ini + dur);
+    if (occ) return { estado: 'ocupado', partido_id: occ.id, partido_numero: numero.get(occ.id) || null };
+    const k = kSlot(fieldId, fecha, hora);
+    if (!enBase.has(k)) return { estado: 'no_disponible' };
+    return { estado: libresExt.has(k) ? 'libre' : 'bloqueado' };
+  };
 
   // EN CURSO y PRÓXIMO por cancha (próximo = primer partido sin terminar ni iniciar, después del en curso)
   const iniciado = Boolean(torneo.iniciado_at);
@@ -106,7 +133,7 @@ async function grilla(torneo, { todas = false } = {}) {
     return {
       id: p.id, numero: numero.get(p.id) || null, estado, habilitado: habilitado(p),
       field_id: p.field_id, cancha: canchas.find(c => c.field_id === p.field_id)?.nombre || null, fecha: p.fecha, hora: p.hora,
-      orden: p.fecha && p.hora ? claves.indexOf(`${p.fecha} ${p.hora}`) + 1 : null,
+      orden: p.fecha && p.hora ? claves.indexOf(`${p.fecha} ${h5(p.hora)}`) + 1 : null,
       pareja1: par(p.pareja1), pareja2: par(p.pareja2),
       division: dv.nombreDivision(p.categoria_id || torneo.categoria, p.genero || torneo.genero, personalizados.get(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero))), division_clave: dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero),
       division_color: colorDe.get(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero)) ?? 0,
@@ -117,17 +144,26 @@ async function grilla(torneo, { todas = false } = {}) {
     };
   };
   const porId = new Map(programados.map(p => [p.id, serial(p)]));
+  const ordenes = claves.map((k, i) => {
+    const [fecha, hora] = k.split(' ');
+    const celdas = canchas.map(c => {
+      const p = enCelda.get(kSlot(c.field_id, fecha, hora));
+      return { field_id: c.field_id, fecha, hora, partido: (p && porId.get(p.id)) || null, slot: estadoSlot(c.field_id, fecha, hora) };
+    });
+    return { orden: i + 1, fecha, hora, celdas, con_partidos: celdas.some(c => c.partido) };
+  });
+  const enGrilla = ordenes.flatMap(o => o.celdas).filter(c => enBase.has(kSlot(c.field_id, c.fecha, c.hora)));
+  const cuenta = (e) => enGrilla.filter(c => c.slot.estado === e).length;
   return {
     torneo: { id: torneo.id, nombre: torneo.nombre, iniciado_at: torneo.iniciado_at, iniciado_por: torneo.iniciado_por },
     canchas,
-    ordenes: claves.map((k, i) => {
-      const [fecha, hora] = k.split(' ');
-      return { orden: i + 1, fecha, hora, celdas: canchas.map(c => ({ field_id: c.field_id, partido: porId.get(programados.find(p => p.field_id === c.field_id && `${p.fecha} ${p.hora}` === k)?.id) || null })) };
-    }),
+    ordenes,
+    duracion_partido: dur,
     sin_programar: partidos.filter(p => !(p.fecha && p.hora && p.field_id)).map(serial),
     en_curso: canchas.map(c => ({ field_id: c.field_id, cancha: c.nombre, partido: porId.get(enCursoPorCancha.get(c.field_id)) || null })),
     proximos: canchas.map(c => ({ field_id: c.field_id, cancha: c.nombre, partido: porId.get(proximoPorCancha.get(c.field_id)) || null })),
     totales: { partidos: partidos.length, finalizados: partidos.filter(finalizado).length, en_curso: partidos.filter(enCurso).length },
+    slots: { total: enGrilla.length, libres: cuenta('libre'), ocupados: cuenta('ocupado'), bloqueados: cuenta('bloqueado') },
   };
 }
 
@@ -150,8 +186,34 @@ async function renumerarZona(zonaId, iCancha, t) {
   return cambios;
 }
 
+/**
+ * Dependencias deportivas (ganador/perdedor): quien alimenta a un partido juega antes (con su duración);
+ * el partido que sigue, después. `nuevo` = Map(id → {fecha, hora}) con las posiciones propuestas.
+ */
+async function validarDependencias(torneo, movidos, nuevo, t) {
+  const dur = Number(torneo.duracion_partido) || 90;
+  const abs = absDe(torneo);
+  const ids = movidos.map(p => p.id);
+  const absNuevo = (p) => (nuevo.has(p.id) ? abs(nuevo.get(p.id).fecha, nuevo.get(p.id).hora) : abs(p.fecha, p.hora));
+  const relacionados = await m.TorneoPartido.findAll({
+    where: { torneo_id: torneo.id, [Op.or]: [{ siguiente_partido_id: ids }, { perdedor_partido_id: ids }, { id: movidos.flatMap(p => [p.siguiente_partido_id, p.perdedor_partido_id]).filter(Boolean) }] },
+    transaction: t,
+  });
+  for (const p of movidos) {
+    const yo = absNuevo(p);
+    for (const r of relacionados) {
+      const ra = absNuevo(r);   // si r también se mueve, ya cuenta con su posición nueva
+      if (ra == null) continue;
+      const meAlimenta = r.siguiente_partido_id === p.id || r.perdedor_partido_id === p.id;
+      const loAlimento = p.siguiente_partido_id === r.id || p.perdedor_partido_id === r.id;
+      if (meAlimenta && ra + dur > yo) throw httpError(409, 'Ese cambio pone un partido antes de que terminen los partidos que definen a sus parejas.', { codigo: 'DEPENDENCIA' });
+      if (loAlimento && yo + dur > ra) throw httpError(409, 'Ese cambio pone un partido después del partido de la ronda siguiente que depende de él.', { codigo: 'DEPENDENCIA' });
+    }
+  }
+}
+
 /** Clave de posición: para detectar que otro administrador movió un partido mientras tanto. */
-const pos = (p) => `${p.field_id}|${p.fecha}|${String(p.hora).slice(0, 5)}`;
+const pos = (p) => `${p.field_id ?? ''}|${p.fecha ?? ''}|${h5(p.hora)}`;
 
 /**
  * Intercambia cancha + día + hora entre dos partidos (orden de juego). Atómico: lock de las dos filas.
@@ -166,6 +228,8 @@ async function intercambiar(torneo, body = {}, { usuario = {} } = {}) {
   let resultado;
   const renumeradas = [];
   try { await m.sequelize.transaction(async (t) => {
+    // Lock del torneo: serializa intercambios / movimientos simultáneos de distintos administradores
+    await m.Torneo.findByPk(torneo.id, { lock: t.LOCK.UPDATE, transaction: t });
     // Lock en orden de id (evita deadlocks entre dos intercambios simultáneos)
     const filas = await m.TorneoPartido.findAll({ where: { id: [...ids].sort((x, y) => x - y), torneo_id: torneo.id }, lock: t.LOCK.UPDATE, transaction: t, order: [['id', 'ASC']] });
     if (filas.length !== 2) throw httpError(404, 'Partido no encontrado en este torneo.');
@@ -185,22 +249,7 @@ async function intercambiar(torneo, body = {}, { usuario = {} } = {}) {
     const nuevo = new Map([[A.id, { field_id: B.field_id, fecha: B.fecha, hora: B.hora }], [B.id, { field_id: A.field_id, fecha: A.fecha, hora: A.hora }]]);
     const absNuevo = (p) => (nuevo.has(p.id) ? abs(nuevo.get(p.id).fecha, nuevo.get(p.id).hora) : abs(p.fecha, p.hora));
 
-    // Dependencias entre rondas / cruces: quien alimenta a un partido juega antes; el que sigue, después
-    const relacionados = await m.TorneoPartido.findAll({
-      where: { torneo_id: torneo.id, [Op.or]: [{ siguiente_partido_id: ids }, { perdedor_partido_id: ids }, { id: [A.siguiente_partido_id, A.perdedor_partido_id, B.siguiente_partido_id, B.perdedor_partido_id].filter(Boolean) }] },
-      transaction: t,
-    });
-    for (const p of [A, B]) {
-      const yo = absNuevo(p);
-      for (const r of relacionados) {
-        const ra = absNuevo(r);   // si r es el otro partido del intercambio, ya cuenta con su posición nueva
-        if (ra == null) continue;
-        const meAlimenta = r.siguiente_partido_id === p.id || r.perdedor_partido_id === p.id;
-        const loAlimento = p.siguiente_partido_id === r.id || p.perdedor_partido_id === r.id;
-        if (meAlimenta && ra + dur > yo) throw httpError(409, 'Ese intercambio pone un partido antes de que terminen los partidos que definen a sus parejas.', { codigo: 'DEPENDENCIA' });
-        if (loAlimento && yo + dur > ra) throw httpError(409, 'Ese intercambio pone un partido después del partido de la ronda siguiente que depende de él.', { codigo: 'DEPENDENCIA' });
-      }
-    }
+    await validarDependencias(torneo, [A, B], nuevo, t);
     // Una pareja no puede jugar dos partidos a la vez
     for (const p of [A, B]) {
       const parejas = [p.pareja1_id, p.pareja2_id].filter(Boolean);
@@ -245,6 +294,187 @@ async function intercambiar(torneo, body = {}, { usuario = {} } = {}) {
   }
   console.log(`[torneos] grilla · torneo ${torneo.id} · intercambio partidos ${ids.join(' ↔ ')} · ${usuario.nombre || '?'}`);
   return { ok: true, intercambio: resultado, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
+}
+
+/**
+ * MOVER un partido a un slot (cancha + día + hora) VACÍO de la grilla. Atómico, con lock del torneo y del partido.
+ * Valida: partido del torneo, no finalizado ni en curso, posición vista (concurrencia), permisos granulares de
+ * día / hora / cancha, cancha cedida, slot dentro de la franja y sin ocupación ajena, slot libre en el torneo,
+ * dependencias deportivas y que ninguna pareja juegue a la vez (con el descanso mínimo).
+ * Recalcula la numeración P1, P2… de su zona y re-escribe la agenda general (libera el slot anterior).
+ * @param {{ partido_id, field_id, fecha, hora, posicion?: {field_id, fecha, hora} }} body
+ */
+async function mover(torneo, body = {}, { usuario = {}, puede = () => true } = {}) {
+  const id = Number(body.partido_id);
+  const fieldId = Number(body.field_id);
+  const fecha = String(body.fecha || '');
+  const hora = h5(body.hora);
+  if (!Number.isInteger(id)) throw httpError(400, 'Elegí el partido a mover.');
+  if (!Number.isInteger(fieldId) || fieldId <= 0) throw httpError(400, 'Elegí la cancha.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) throw httpError(400, 'Día u horario inválido.');
+  if (fecha < torneo.fecha_inicio || fecha > torneo.fecha_fin) throw httpError(400, `La fecha debe estar entre el ${torneo.fecha_inicio} y el ${torneo.fecha_fin}.`);
+  const dur = Number(torneo.duracion_partido) || 90;
+  const desc = Number(torneo.descanso_minimo) || 0;
+  const abs = absDe(torneo);
+  let resultado;
+  const renumeradas = [];
+  try {
+    await m.sequelize.transaction(async (t) => {
+      const tr = await m.Torneo.findByPk(torneo.id, { lock: t.LOCK.UPDATE, transaction: t });
+      if (['finalizado', 'cancelado'].includes(tr.estado)) throw httpError(409, `El torneo está ${tr.estado}.`);
+      const p = await m.TorneoPartido.findOne({ where: { id, torneo_id: torneo.id }, lock: t.LOCK.UPDATE, transaction: t });
+      if (!p) throw httpError(404, 'Partido no encontrado en este torneo.');
+      if (p.es_bye) throw httpError(400, 'Un BYE no está en la grilla.');
+      if (finalizado(p)) throw httpError(409, 'Un partido finalizado no se puede mover.', { codigo: 'FINALIZADO' });
+      if (enCurso(p)) throw httpError(409, 'Un partido EN CURSO no se puede mover.', { codigo: 'EN_CURSO' });
+      if (body.posicion && pos(body.posicion) !== pos(p)) throw httpError(409, 'Otro administrador cambió ese partido mientras tanto: se actualizó la grilla, volvé a intentarlo.', { codigo: 'CONFLICTO' });
+      if (p.field_id === fieldId && p.fecha === fecha && h5(p.hora) === hora) throw httpError(400, 'No hay cambios: es el mismo día, horario y cancha.');
+      // Permisos granulares (los mismos de la reprogramación manual)
+      const faltan = [
+        p.fecha !== fecha && 'tournament.match.change_date',
+        h5(p.hora) !== hora && 'tournament.match.change_time',
+        p.field_id !== fieldId && 'tournament.match.change_court',
+      ].filter(Boolean).filter(x => !puede(x));
+      if (faltan.length) throw httpError(403, 'No tenés permiso para ese cambio de día, horario o cancha.', { permisos: faltan });
+
+      const cedida = await m.TorneoCancha.findOne({ where: { torneo_id: torneo.id, field_id: fieldId }, transaction: t });
+      if (!cedida) throw httpError(409, 'Esa cancha no está cedida al torneo.', { codigo: 'CANCHA_NO_CEDIDA' });
+      const slot = (await svc().slotsDisponibles(tr)).find(x => x.field_id === fieldId && x.fecha === fecha && x.hora === hora);
+      if (!slot) throw httpError(409, 'Ese horario no está disponible en la cancha: está fuera de la franja del torneo o lo ocupa una reserva, clase u otro torneo.', { codigo: 'SLOT_NO_DISPONIBLE' });
+      const yo = slot.abs;
+      const otros = await m.TorneoPartido.findAll({ where: { torneo_id: torneo.id, id: { [Op.ne]: p.id }, es_bye: false, fecha: { [Op.ne]: null } }, attributes: ['id', 'field_id', 'fecha', 'hora', 'pareja1_id', 'pareja2_id'], transaction: t });
+      const solapa = (o, margen = 0) => { const oa = abs(o.fecha, o.hora); return oa != null && oa < yo + dur + margen && yo < oa + dur + margen; };
+      if (otros.some(o => o.field_id === fieldId && solapa(o))) throw httpError(409, 'Ese slot ya está ocupado por otro partido del torneo.', { codigo: 'SLOT_OCUPADO' });
+      await validarDependencias(torneo, [p], new Map([[p.id, { fecha, hora }]]), t);
+      const parejas = [p.pareja1_id, p.pareja2_id].filter(Boolean);
+      if (otros.some(o => [o.pareja1_id, o.pareja2_id].some(x => x && parejas.includes(x)) && solapa(o, desc))) {
+        throw httpError(409, `Una de las parejas ya juega en ese horario${desc ? ` (o sin el descanso mínimo de ${desc} min)` : ''}.`, { codigo: 'PAREJA_OCUPADA' });
+      }
+      const prefs = await m.TorneoPareja.findAll({ where: { id: parejas }, transaction: t });
+      const antes = { fecha: p.fecha, hora: p.hora, field_id: p.field_id, estado: p.estado };
+      const n = { field_id: fieldId, fecha, hora, estado: 'programado', fuera_preferencia: !prefs.every(x => fx.encajaPreferencia(x, slot)) };
+      await p.update(n, { transaction: t });
+      await m.TorneoReprogramacion.create({
+        partido_id: p.id, torneo_id: torneo.id,
+        old_fecha: antes.fecha, old_hora: antes.hora, old_field_id: antes.field_id, old_estado: antes.estado,
+        new_fecha: fecha, new_hora: hora, new_field_id: fieldId, new_estado: 'programado',
+        motivo: 'Movido a un slot libre en la grilla', usuario_id: usuario.id || null, usuario: usuario.nombre || null,
+      }, { transaction: t });
+      if (p.ronda === 'zona' && p.zona_id) {
+        const iCancha = new Map((await canchasDe(torneo, t)).map((c, i) => [c.field_id, i]));
+        renumeradas.push(...await renumerarZona(p.zona_id, iCancha, t));
+      }
+      await svc().sincronizarAgenda(tr, t);   // libera el turno anterior y ocupa el nuevo en la agenda general
+      resultado = { partido_id: p.id, antes: { ...antes, hora: h5(antes.hora) }, despues: { field_id: fieldId, fecha, hora }, fuera_preferencia: n.fuera_preferencia, renumerados: renumeradas };
+    });
+  } catch (err) {
+    if (!err.status || err.status >= 500) console.error(`[torneos] grilla · torneo ${torneo.id} · mover partido ${id} falló:`, err);
+    throw err;
+  }
+  console.log(`[torneos] grilla · torneo ${torneo.id} · partido ${id} movido → cancha ${fieldId} ${fecha} ${hora} · ${usuario.nombre || '?'}`);
+  return { ok: true, movimiento: resultado, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
+}
+
+/**
+ * OPTIMIZAR la grilla: re-distribuye los partidos de ZONA que todavía se pueden mover (no finalizados ni en
+ * curso; programados o sin programar) para ocupar los slots más tempranos de forma correlativa, con el mismo
+ * algoritmo que arma el fixture (fx.programar, slot por slot). Quedan FIJOS: finalizados, en curso y partidos
+ * de llave (sus horarios y sus parejas se respetan). Respeta descanso mínimo, preferencias, dependencias,
+ * orden de zona en relámpago y ocupación ajena. Si el torneo ya arrancó, nada se programa antes del último
+ * partido iniciado.
+ * Nunca deja sin horario a un partido que lo tenía, y solo aplica si el resultado mejora (más partidos
+ * programados o termina antes / más compacto). aplicar=false → solo vista previa.
+ */
+async function optimizar(torneo, { aplicar = false, usuario = {} } = {}) {
+  const plan = async (t) => {
+    const tr = await m.Torneo.findByPk(torneo.id, { ...(t && { lock: t.LOCK.UPDATE, transaction: t }) });
+    if (['finalizado', 'cancelado'].includes(tr.estado)) throw httpError(409, `El torneo está ${tr.estado}.`);
+    const dur = Number(tr.duracion_partido) || 90;
+    const desc = Number(tr.descanso_minimo) || 0;
+    const abs = absDe(tr);
+    const slots = await svc().slotsDisponibles(tr);
+    const todos = await m.TorneoPartido.findAll({ where: { torneo_id: tr.id, es_bye: false }, transaction: t, ...(t && { lock: t.LOCK.UPDATE }) });
+    const movible = (p) => p.ronda === 'zona' && !finalizado(p) && !enCurso(p);
+    const prog = (p) => Boolean(p.fecha && p.hora && p.field_id);
+    const fijos = todos.filter(p => !movible(p) && prog(p));
+    const movibles = todos.filter(movible);
+    // Slots tomados por partidos fijos (aunque estén fuera de la grilla teórica) y agenda de sus parejas
+    const usados = new Set(slots.filter(x => fijos.some(f => f.field_id === x.field_id && abs(f.fecha, f.hora) < x.abs + x.dur && x.abs < abs(f.fecha, f.hora) + dur)).map(x => `${x.field_id}|${x.abs}`));
+    const agenda = new Map();
+    for (const f of fijos) for (const pid of [f.pareja1_id, f.pareja2_id].filter(Boolean)) {
+      if (!agenda.has(pid)) agenda.set(pid, []);
+      agenda.get(pid).push([abs(f.fecha, f.hora), abs(f.fecha, f.hora) + dur]);
+    }
+    const iniciados = todos.filter(p => prog(p) && (enCurso(p) || finalizado(p)) && tr.iniciado_at).map(p => abs(p.fecha, p.hora));
+    const minAbs = iniciados.length ? Math.max(...iniciados) : 0;
+    const alimentan = (p) => todos.filter(q => q.siguiente_partido_id === p.id || q.perdedor_partido_id === p.id);
+    const cruces = movibles.map(p => ({
+      key: p.id, zona_id: p.zona_id, orden: p.orden, pareja1_id: p.pareja1_id, pareja2_id: p.pareja2_id,
+      despuesDe: alimentan(p).filter(movible).map(q => q.id),
+      // Alimentado por un partido fijo (ya jugado / en curso): después de que termine
+      minFijo: Math.max(0, ...alimentan(p).filter(q => !movible(q) && prog(q)).map(q => abs(q.fecha, q.hora) + dur + desc)),
+    }));
+    const relampago = fmt.esRelampago(tr);
+    const lista = relampago ? fx.ordenSecuencial(cruces) : [...cruces].sort((a, b) => a.despuesDe.length - b.despuesDe.length || a.zona_id - b.zona_id || a.orden - b.orden);
+    const parejas = new Map((await m.TorneoPareja.findAll({ where: { torneo_id: tr.id }, transaction: t })).map(x => [x.id, x]));
+    const asign = fx.programar(lista, slots, parejas, { descanso: desc, usados, agenda, minAbs, secuencial: relampago, minDe: (c) => c.minFijo });
+
+    // Medición: programados, fin del último partido y suma de inicios (menor = más compacto)
+    const medir = (pos) => {
+      const xs = movibles.map(pos).filter(Boolean);
+      return { programados: xs.length, fin: Math.max(0, ...xs.map(x => x.abs + dur)), suma: xs.reduce((a, x) => a + x.abs, 0) };
+    };
+    const actual = medir(p => (prog(p) ? { abs: abs(p.fecha, p.hora) } : null));
+    const nuevo = medir(p => asign.get(p.id) || null);
+    const perderia = movibles.filter(p => prog(p) && !asign.get(p.id));
+    const mejora = !perderia.length && (nuevo.programados > actual.programados || (nuevo.programados === actual.programados && (nuevo.fin < actual.fin || (nuevo.fin === actual.fin && nuevo.suma < actual.suma))));
+    const cambios = mejora ? movibles.map(p => ({ p, a: asign.get(p.id) })).filter(({ p, a }) => a && !(a.field_id === p.field_id && a.fecha === p.fecha && a.hora === h5(p.hora))) : [];
+    const finTxt = (x) => { if (!x) return null; const d = fx.diasEntre(tr.fecha_inicio, tr.fecha_fin)[Math.floor(x / 1440)]; return `${d} ${fx.toHHMM(x % 1440)}`; };
+    return {
+      tr, dur, cambios, mejora,
+      resumen: {
+        mejora, cambios: cambios.length,
+        antes: { programados: actual.programados, termina: finTxt(actual.fin) },
+        despues: mejora ? { programados: nuevo.programados, termina: finTxt(nuevo.fin) } : null,
+        sin_programar: mejora ? movibles.filter(p => !asign.get(p.id)).length : movibles.filter(p => !prog(p)).length,
+        motivo: mejora ? null : perderia.length ? 'Optimizar dejaría partidos sin horario: no se cambia nada.' : 'La grilla ya está optimizada: no hay una distribución más compacta posible con las restricciones actuales.',
+      },
+    };
+  };
+
+  if (!aplicar) { const { resumen } = await plan(null); return { ok: true, vista_previa: true, ...resumen }; }
+  let resumen;
+  const renumeradas = [];
+  try {
+    await m.sequelize.transaction(async (t) => {
+      const r = await plan(t);
+      resumen = r.resumen;
+      if (!r.cambios.length) return;
+      const parejas = new Map((await m.TorneoPareja.findAll({ where: { torneo_id: torneo.id }, transaction: t })).map(x => [x.id, x]));
+      const zonas = new Set();
+      for (const { p, a } of r.cambios) {
+        const antes = { fecha: p.fecha, hora: p.hora, field_id: p.field_id, estado: p.estado };
+        const slot = { fecha: a.fecha, hora: a.hora, dur: r.dur };
+        const fuera = ![p.pareja1_id, p.pareja2_id].filter(Boolean).every(id => fx.encajaPreferencia(parejas.get(id), slot));
+        await p.update({ field_id: a.field_id, fecha: a.fecha, hora: a.hora, estado: 'programado', fuera_preferencia: fuera }, { transaction: t });
+        await m.TorneoReprogramacion.create({
+          partido_id: p.id, torneo_id: torneo.id,
+          old_fecha: antes.fecha, old_hora: antes.hora, old_field_id: antes.field_id, old_estado: antes.estado,
+          new_fecha: a.fecha, new_hora: a.hora, new_field_id: a.field_id, new_estado: 'programado',
+          motivo: 'Optimización automática de la grilla', usuario_id: usuario.id || null, usuario: usuario.nombre || null,
+        }, { transaction: t });
+        if (p.zona_id) zonas.add(p.zona_id);
+      }
+      const iCancha = new Map((await canchasDe(torneo, t)).map((c, i) => [c.field_id, i]));
+      for (const z of zonas) renumeradas.push(...await renumerarZona(z, iCancha, t));
+      await svc().sincronizarAgenda(r.tr, t);
+    });
+  } catch (err) {
+    if (!err.status || err.status >= 500) console.error(`[torneos] grilla · torneo ${torneo.id} · optimizar falló:`, err);
+    throw err;
+  }
+  console.log(`[torneos] grilla · torneo ${torneo.id} · optimizada: ${resumen.cambios} partido(s) movidos · ${usuario.nombre || '?'}`);
+  return { ok: true, ...resumen, renumerados: renumeradas, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
 }
 
 /** Siguiente partido habilitado de una cancha (sin terminar, sin iniciar, con las dos parejas y libres). */
@@ -310,4 +540,4 @@ async function iniciarSiguiente(torneo, fieldId, { usuario = {} } = {}) {
   return { ok: true, iniciado: r.partido.id, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
 }
 
-module.exports = { grilla, intercambiar, iniciarTorneo, iniciarSiguiente };
+module.exports = { grilla, intercambiar, mover, optimizar, iniciarTorneo, iniciarSiguiente };

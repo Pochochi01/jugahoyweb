@@ -247,7 +247,16 @@ async function confirmarPago(parejaId, extra = {}, transaction) {
 async function slotsDisponibles(torneo) {
   const canchas = await TorneoCancha.findAll({ where: { torneo_id: torneo.id } });
   if (canchas.length === 0) throw httpError(400, 'Asigná canchas y horarios al torneo antes de armar el fixture.');
+  return fx.generarSlots(canchas, torneo, await ocupacionExterna(torneo, canchas));
+}
+
+/**
+ * Ocupación de las canchas del torneo AJENA al torneo (reservas, clases, otros torneos), como
+ * [{ field_id, fecha, hora_inicio, hora_fin }]. La usan slotsDisponibles() y la grilla (slots bloqueados).
+ */
+async function ocupacionExterna(torneo, canchas) {
   const fieldIds = canchas.map(c => c.field_id);
+  if (!fieldIds.length) return [];
 
   // Turnos ocupados de la agenda (reservas, clases de profesores, otros torneos).
   // Los del PROPIO torneo se ignoran: se reescriben al (re)programar.
@@ -285,7 +294,7 @@ async function slotsDisponibles(torneo) {
       hora_fin: fx.toHHMM(fx.toMin(p.hora) + p.torneo.duracion_partido),
     })),
   ];
-  return fx.generarSlots(canchas, torneo, ocupados);
+  return ocupados;
 }
 
 /**
@@ -1575,7 +1584,7 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
 module.exports = {
   httpError, canchaLabel, incluirPartido,
   inscribirPareja, confirmarPago, emitirTickets, sincronizarAgenda, conTransaccion, eliminarTorneo,
-  slotsDisponibles, generarZonas, generarLlave, tablasDeZonas, rankingJugadores, definirDesempate,
+  slotsDisponibles, ocupacionExterna, generarZonas, generarLlave, tablasDeZonas, rankingJugadores, definirDesempate,
   registrarResultado, quitarResultado, recalcularTablaZona, puntosRanking, notificarProximos, reprogramarPartido, fixture,
   categoriasDe, resolverCategoria, sincronizarEstado, modificarPuntaje, historialPuntajes,
   previsualizarZonas, prepararSiembra, historialZonas, historialPartido, configurarInicioLlave, llavePrevista, simularLlaves,

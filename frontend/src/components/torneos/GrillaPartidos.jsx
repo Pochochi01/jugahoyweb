@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Play, Eye, EyeOff, RefreshCw, Lock, ArrowLeftRight, ArrowRight, X, Undo2, SkipForward } from 'lucide-react';
+import { Play, Eye, EyeOff, RefreshCw, Lock, ArrowLeftRight, ArrowRight, X, Undo2, SkipForward, MoveRight, Sparkles, Ban } from 'lucide-react';
 import { errMsg, fechaCorta } from '../../utils/torneos';
 
 /**
@@ -79,13 +79,47 @@ function Tarjeta({ p, seleccion = 0, puedeMover, onTocar, compacta = false }) {
   );
 }
 
+/**
+ * Slot SIN partido. libre: disponible (con un partido elegido → "Mover aquí") · bloqueado: agenda del complejo
+ * (reserva, clase, otro torneo) · ocupado: lo cubre un partido de otro horario · no_disponible: fuera de la franja.
+ */
+function SlotVacio({ celda, cancha, moviendo, elegido, onElegir }) {
+  const e = celda.slot?.estado || 'no_disponible';
+  if (e === 'libre') {
+    const activo = Boolean(moviendo);
+    return (
+      <button type="button" disabled={!activo} onClick={() => onElegir(celda)} aria-pressed={elegido}
+        aria-label={`${cancha} · ${celda.hora} hs · libre${activo ? ', mover el partido aquí' : ''}`}
+        className={`w-full min-h-[72px] rounded-xl border-2 border-dashed p-2.5 text-xs flex flex-col items-center justify-center gap-0.5 touch-manipulation transition-colors
+          ${elegido ? 'border-foreground ring-4 ring-offset-2 ring-offset-background ring-foreground bg-muted font-semibold'
+            : activo ? 'border-primary text-primary bg-primary/5 hover:bg-primary/10 cursor-pointer' : 'border-border text-muted-foreground cursor-default'}`}>
+        <span className="font-semibold">{cancha}</span>
+        <span>{elegido ? 'Destino elegido' : activo ? <span className="inline-flex items-center gap-1"><MoveRight className="w-3.5 h-3.5" /> Mover aquí</span> : 'Libre'}</span>
+      </button>
+    );
+  }
+  const txt = e === 'bloqueado' ? 'Bloqueado (agenda del complejo)' : e === 'ocupado' ? `Ocupado${celda.slot.partido_numero ? ` (Partido ${celda.slot.partido_numero})` : ''}` : 'No disponible';
+  return (
+    <div className={`w-full min-h-[72px] rounded-xl border-2 p-2.5 text-xs flex flex-col items-center justify-center gap-0.5 text-muted-foreground
+      ${e === 'bloqueado' ? 'border-border bg-[repeating-linear-gradient(45deg,transparent_0_6px,rgba(127,127,127,0.12)_6px_12px)]' : 'border-border/60 bg-muted/40'}`}
+      aria-label={`${cancha} · ${celda.hora} hs · ${txt}`}>
+      <span className="font-semibold">{cancha}</span>
+      <span className="inline-flex items-center gap-1 text-center">{e === 'bloqueado' && <Ban className="w-3.5 h-3.5 shrink-0" />}{txt}</span>
+    </div>
+  );
+}
+
 /** Texto corto de la posición de un partido: "Partido 3 · 4ta Femenino · Zona A · P2 — C1 · Orden 2 (18:00)". */
 const posTxt = (p) => `${p.cancha} · Orden ${p.orden} · ${fechaCorta(p.fecha)} ${p.hora?.slice(0, 5)} hs`;
+const slotTxt = (c, canchas) => `${canchas.find(x => x.field_id === c.field_id)?.nombre || 'Cancha'} · ${fechaCorta(c.fecha)} ${c.hora} hs`;
 
 export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, todas = false }) {
   const [g, setG] = useState(null);
   const [sel, setSel] = useState(null);           // partido elegido con el 1º toque
   const [sel2, setSel2] = useState(null);         // 2º toque: queda a confirmar
+  const [destino, setDestino] = useState(null);   // slot libre elegido para MOVER el partido (a confirmar)
+  const [soloConPartidos, setSoloConPartidos] = useState(false);
+  const [optim, setOptim] = useState(null);       // vista previa de "Optimizar"
   const [verProximos, setVerProximos] = useState(false);
   const [aviso, setAviso] = useState(null);       // { tipo, texto, deshacer? }
   const [ocupado, setOcupado] = useState(false);
@@ -100,12 +134,13 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
     const t = setInterval(() => { if (!document.hidden && !sel && !ocupado) cargar(); }, 20000);
     return () => clearInterval(t);
   }, [cargar, sel, ocupado]);
-  const cancelar = () => { setSel(null); setSel2(null); };
+  const cancelar = () => { setSel(null); setSel2(null); setDestino(null); };
   useEffect(() => {
-    const esc = (e) => { if (e.key === 'Escape') { setSel(null); setSel2(null); } };
+    const esc = (e) => { if (e.key === 'Escape') { setSel(null); setSel2(null); setDestino(null); } };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, []);
+  const todos = (gr) => gr.ordenes.flatMap(o => o.celdas.map(c => c.partido).filter(Boolean));
   const avisar = (a) => { clearTimeout(timer.current); setAviso(a); timer.current = setTimeout(() => setAviso(null), a.deshacer ? 8000 : 4500); };
 
   const intercambiar = async (a, b, { esDeshacer = false } = {}) => {
@@ -114,8 +149,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
       const posiciones = Object.fromEntries([a, b].map(p => [p.id, { field_id: p.field_id, fecha: p.fecha, hora: p.hora }]));
       const r = await svc.grillaIntercambiar(torneo.id, { a: a.id, b: b.id, posiciones });
       if (todas) cargar(); else setG(r.grilla);
-      const todos = r.grilla.ordenes.flatMap(o => o.celdas.map(c => c.partido).filter(Boolean));
-      const na = todos.find(x => x.id === a.id), nb = todos.find(x => x.id === b.id);
+      const na = todos(r.grilla).find(x => x.id === a.id), nb = todos(r.grilla).find(x => x.id === b.id);
       const ren = r.intercambio?.renumerados?.length ? ` Se actualizó la numeración de la zona (${r.intercambio.renumerados.map(x => `P${x.antes}→P${x.despues}`).join(', ')}).` : '';
       avisar(esDeshacer
         ? { tipo: 'ok', texto: `Intercambio deshecho.${ren}` }
@@ -124,7 +158,36 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
     } catch (e) {
       avisar({ tipo: 'error', texto: errMsg(e) });
       cargar();
-    } finally { setOcupado(false); setSel(null); setSel2(null); }
+    } finally { setOcupado(false); setSel(null); setSel2(null); setDestino(null); }
+  };
+  const mover = async (p, c) => {
+    setOcupado(true);
+    try {
+      const r = await svc.grillaMover(torneo.id, { partido_id: p.id, field_id: c.field_id, fecha: c.fecha, hora: c.hora, posicion: { field_id: p.field_id, fecha: p.fecha, hora: p.hora } });
+      if (todas) cargar(); else setG(r.grilla);
+      const ren = r.movimiento?.renumerados?.length ? ` Numeración de la zona actualizada (${r.movimiento.renumerados.map(x => `P${x.antes}→P${x.despues}`).join(', ')}).` : '';
+      const origen = { field_id: p.field_id, fecha: p.fecha, hora: p.hora?.slice(0, 5) };
+      const nuevo = todos(r.grilla).find(x => x.id === p.id);
+      avisar({ tipo: 'ok', texto: `Partido ${p.numero} movido a ${slotTxt(c, r.grilla.canchas)}.${r.movimiento?.fuera_preferencia ? ' ⚠️ Queda fuera del horario preferido de una pareja.' : ''}${ren}`,
+        deshacer: nuevo ? () => mover(nuevo, origen) : null });
+      onChange?.();
+    } catch (e) { avisar({ tipo: 'error', texto: errMsg(e) }); cargar(); }
+    finally { setOcupado(false); setSel(null); setSel2(null); setDestino(null); }
+  };
+  const elegirSlot = (c) => { if (!sel || ocupado) return; setSel2(null); setDestino(d => (d && d.field_id === c.field_id && d.hora === c.hora && d.fecha === c.fecha ? null : c)); };
+  const verOptimizar = async () => {
+    setOcupado(true);
+    try { setOptim(await svc.grillaOptimizar(torneo.id, false)); } catch (e) { avisar({ tipo: 'error', texto: errMsg(e) }); } finally { setOcupado(false); }
+  };
+  const aplicarOptimizar = async () => {
+    setOcupado(true);
+    try {
+      const r = await svc.grillaOptimizar(torneo.id, true);
+      setOptim(null);
+      if (r.grilla && !todas) setG(r.grilla); else cargar();
+      avisar({ tipo: 'ok', texto: r.cambios ? `Grilla optimizada: ${r.cambios} partido(s) reubicados; termina ${r.despues?.termina?.slice(11) || ''} hs.${r.sin_programar ? ` ${r.sin_programar} partido(s) siguen sin lugar.` : ''}` : r.motivo });
+      onChange?.();
+    } catch (e) { setOptim(null); avisar({ tipo: 'error', texto: errMsg(e) }); cargar(); } finally { setOcupado(false); }
   };
   const tocar = (p) => {
     if (ocupado || !puedeMover) return;
@@ -134,6 +197,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
     }
     if (sel.id === p.id) { cancelar(); return; }   // tocar el 1º otra vez = cancelar
     if (sel2?.id === p.id) { setSel2(null); return; }   // tocar el 2º otra vez = elegir otro
+    setDestino(null);
     if (!p.intercambiable) { avisar({ tipo: 'error', texto: 'Ese partido no se puede mover (en curso o finalizado).' }); return; }
     setSel2(p);   // se confirma en el panel (muestra las dos posiciones)
   };
@@ -163,6 +227,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
           <div className="font-semibold">Grilla de partidos</div>
           <div className="text-xs text-muted-foreground">
             {N} cancha(s) · {g.totales.partidos} partidos · {g.totales.finalizados} finalizados · {g.totales.en_curso} en curso
+            {g.slots && <> · <strong>{g.slots.libres}</strong> de {g.slots.total} slots libres{g.slots.bloqueados ? ` · ${g.slots.bloqueados} bloqueados` : ''}</>}
             {iniciado && ` · iniciado ${new Date(g.torneo.iniciado_at).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`}
           </div>
         </div>
@@ -172,17 +237,55 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
         <button type="button" className={`min-h-[44px] ${verProximos ? 'btn-primary' : 'btn-outline'}`} onClick={() => setVerProximos(v => !v)} aria-pressed={verProximos}>
           {verProximos ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />} {verProximos ? 'Ocultar próximos' : 'VER PRÓXIMOS PARTIDOS'}
         </button>
+        {puedeMover && (
+          <button type="button" className="btn-outline min-h-[44px]" disabled={ocupado || !g.totales.partidos} onClick={verOptimizar}><Sparkles className="w-4 h-4" /> Optimizar</button>
+        )}
         <button type="button" className="btn-ghost min-h-[44px]" onClick={cargar} aria-label="Actualizar"><RefreshCw className="w-4 h-4" /></button>
       </div>
+      {optim && (
+        <div className="rounded-xl border-2 border-primary bg-background p-3 text-sm space-y-2" role="dialog" aria-label="Optimizar grilla">
+          <div className="font-semibold flex items-center gap-2"><Sparkles className="w-4 h-4" /> Optimizar la grilla</div>
+          {optim.mejora ? (
+            <>
+              <p>Se reubican <strong>{optim.cambios}</strong> partido(s) de zona para ocupar los primeros horarios sin huecos (respetando descansos, preferencias, orden de zona y dependencias).</p>
+              <ul className="text-xs space-y-0.5">
+                <li>Programados: {optim.antes.programados} → <strong>{optim.despues.programados}</strong></li>
+                <li>Termina: {optim.antes.termina?.slice(11) || '—'} → <strong>{optim.despues.termina?.slice(11) || '—'}</strong> hs</li>
+                {optim.sin_programar > 0 && <li className="text-red-500">Quedan {optim.sin_programar} partido(s) sin lugar.</li>}
+              </ul>
+              <p className="text-xs text-muted-foreground">No se mueven partidos finalizados, en curso ni de la llave. Se registra en el historial de cada partido.</p>
+            </>
+          ) : <p>{optim.motivo}</p>}
+          <div className="flex flex-wrap gap-2 justify-end">
+            <button type="button" className="btn-ghost min-h-[44px] flex-1 sm:flex-none" onClick={() => setOptim(null)} disabled={ocupado}>{optim.mejora ? 'Cancelar' : 'Cerrar'}</button>
+            {optim.mejora && <button type="button" className="btn-primary min-h-[44px] flex-1 sm:flex-none" onClick={aplicarOptimizar} disabled={ocupado}><Sparkles className="w-4 h-4" /> {ocupado ? 'Optimizando…' : 'Aplicar optimización'}</button>}
+          </div>
+        </div>
+      )}
 
       {puedeMover && (
-        <p className="text-xs text-muted-foreground flex items-center gap-1.5"><ArrowLeftRight className="w-3.5 h-3.5 shrink-0" /> Tocá un partido y después otro para intercambiar su orden, horario y cancha (se confirma antes de aplicar). Los partidos en curso y finalizados no se mueven.</p>
+        <p className="text-xs text-muted-foreground flex items-center gap-1.5"><ArrowLeftRight className="w-3.5 h-3.5 shrink-0" /> Tocá un partido y después otro partido para intercambiarlos, o un slot libre para moverlo ahí (se confirma antes de aplicar). Los partidos en curso y finalizados no se mueven.</p>
       )}
       {sel && (
         <div className="sticky top-2 z-20 rounded-xl border-2 border-foreground bg-background/95 backdrop-blur px-3 py-2 text-sm shadow-lg space-y-2" role="status">
-          {!sel2 ? (
+          {destino ? (
+            <>
+              <div className="font-semibold">¿Deseas mover este partido al nuevo horario y cancha?</div>
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0"><strong>Partido {sel.numero}</strong><EtiquetaDiv p={sel} /><span className="text-xs text-muted-foreground">{sel.instancia}</span></div>
+              <div className="text-xs break-words">{sel.pareja1 && sel.pareja2 ? `${sel.pareja1} vs ${sel.pareja2}` : 'Parejas a definir'}</div>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+                <dt className="text-muted-foreground">Actual</dt><dd>{posTxt(sel)}</dd>
+                <dt className="text-muted-foreground">Nuevo</dt><dd className="font-semibold">{slotTxt(destino, g.canchas)}</dd>
+              </dl>
+              <p className="text-xs text-muted-foreground">El slot anterior queda libre. Parejas, zona y resultados no cambian; la numeración de la zona se actualiza sola.</p>
+              <div className="flex flex-wrap gap-2 justify-end">
+                <button type="button" className="btn-outline min-h-[44px] flex-1 sm:flex-none" onClick={cancelar} disabled={ocupado}><X className="w-4 h-4" /> Cancelar</button>
+                <button type="button" className="btn-primary min-h-[44px] flex-1 sm:flex-none" onClick={() => mover(sel, destino)} disabled={ocupado}><MoveRight className="w-4 h-4" /> {ocupado ? 'Moviendo…' : 'Confirmar movimiento'}</button>
+              </div>
+            </>
+          ) : !sel2 ? (
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1"><strong>1</strong> · Partido {sel.numero} ({posTxt(sel)}). Tocá el partido con el que querés intercambiarlo.</span>
+              <span className="min-w-0 flex-1"><strong>1</strong> · Partido {sel.numero} ({posTxt(sel)}). Tocá <strong>otro partido</strong> para intercambiarlos o un <strong>slot libre</strong> para moverlo ahí.</span>
               <button type="button" className="btn-ghost min-h-[44px] shrink-0" onClick={cancelar}><X className="w-4 h-4" /> Cancelar</button>
             </div>
           ) : (
@@ -252,8 +355,13 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
       })()}
 
       {/* Grilla: orden por orden */}
-      {!g.ordenes.length && <div className="card text-sm text-muted-foreground text-center py-8">Todavía no hay partidos programados: armá las zonas en "Partidos".</div>}
-      {g.ordenes.map(o => (
+      {!g.ordenes.length && <div className="card text-sm text-muted-foreground text-center py-8">Todavía no hay slots: asigná canchas y horarios al torneo.</div>}
+      {g.ordenes.some(o => !o.con_partidos) && (
+        <label className="flex items-center gap-2 text-xs text-muted-foreground min-h-[44px] w-fit cursor-pointer">
+          <input type="checkbox" className="w-4 h-4" checked={soloConPartidos} onChange={e => setSoloConPartidos(e.target.checked)} /> Ocultar horarios sin partidos
+        </label>
+      )}
+      {g.ordenes.filter(o => !soloConPartidos || o.con_partidos || (sel && o.celdas.some(c => c.slot?.estado === 'libre'))).map(o => (
         <section key={o.orden} className="space-y-2" aria-label={`Orden ${o.orden}`}>
           <h3 className="text-sm font-bold flex items-baseline gap-2">
             Orden {o.orden}<span className="text-xs font-normal text-muted-foreground">{fechaCorta(o.fecha)} · {o.hora} hs</span>
@@ -261,7 +369,8 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
           <div className="grid gap-2" style={columnas}>
             {o.celdas.map(c => (c.partido
               ? <Tarjeta key={c.field_id} p={c.partido} seleccion={sel?.id === c.partido.id ? 1 : sel2?.id === c.partido.id ? 2 : 0} puedeMover={puedeMover} onTocar={puedeMover ? tocar : null} />
-              : <div key={c.field_id} className="rounded-xl border-2 border-dashed border-border p-2.5 text-xs text-muted-foreground min-h-[72px] flex items-center justify-center">{g.canchas.find(x => x.field_id === c.field_id)?.nombre} · libre</div>))}
+              : <SlotVacio key={c.field_id} celda={c} cancha={g.canchas.find(x => x.field_id === c.field_id)?.nombre} moviendo={puedeMover && sel && !sel2 ? sel : null}
+                  elegido={destino?.field_id === c.field_id && destino?.hora === c.hora && destino?.fecha === c.fecha} onElegir={elegirSlot} />))}
           </div>
         </section>
       ))}

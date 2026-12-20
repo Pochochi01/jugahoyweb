@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, Fragment } from 'react';
 import {
   ArrowLeft, Settings, MapPin, Users, CalendarDays, GitBranch, BarChart2, MessageCircle,
-  ImagePlus, ExternalLink, RefreshCw, Check, X, Pencil, Send, Smartphone, Download, LayoutGrid,
+  ImagePlus, ExternalLink, RefreshCw, Check, X, Pencil, Send, Smartphone, Download, LayoutGrid, ArrowLeftRight,
 } from 'lucide-react';
 import TorneoForm from './TorneoForm';
 import HorariosEditor from './HorariosEditor';
@@ -9,6 +9,7 @@ import InscripcionForm from './InscripcionForm';
 import EstadoInscripciones from './EstadoInscripciones';
 import SorteoModal from './SorteoModal';
 import GrillaPartidos from './GrillaPartidos';
+import IntercambioParejasModal from './IntercambioParejasModal';
 import TelefonoEntidad from '../TelefonoEntidad';
 import CompartirMensaje from '../CompartirMensaje';
 import { TablaZona, PartidoRow, ZonaGrilla, Bracket, RankingJugadores, Cronograma, imprimirFixture } from './FixtureViews';
@@ -371,6 +372,7 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   const [reparto, setReparto] = useState(null);
   const [incluirPend, setIncluirPend] = useState(false);
   const [editando, setEditando] = useState(null);   // { id, modo: 'resultado' | 'horario' }
+  const [intercambio, setIntercambio] = useState(false);   // modal "Intercambiar parejas"
 
   const cargar = useCallback(() => svc.fixture(torneo.id, categoria).then(setFx).catch(e => setMsg({ error: errMsg(e) })), [svc, torneo.id, categoria]);
   useEffect(() => { cargar(); }, [cargar, torneo.estado]);
@@ -453,6 +455,17 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
       {enCarga && (
         <ResultadoModal torneo={torneo} p={enCarga} categoriaNombre={(torneo.categorias || []).length > 1 || categoria ? divNombre(torneo, categoria) : null}
           onClose={() => setEditando(null)} onSave={(d) => guardarResultado(enCarga, d)} />
+      )}
+      {/* Intercambiar parejas entre zonas de esta división (antes de la llave) */}
+      {estadoCat === 'zonas' && fx.zonas.length > 1 && !fx.llave.length && !['finalizado', 'cancelado'].includes(torneo.estado) && (
+        <div className="flex justify-end">
+          <button type="button" className="btn-outline min-h-[44px]" onClick={() => setIntercambio(true)}><ArrowLeftRight className="w-4 h-4" /> Intercambiar parejas</button>
+        </div>
+      )}
+      {intercambio && (
+        <IntercambioParejasModal svc={svc} torneo={torneo} zonas={fx.zonas} division={(torneo.categorias || []).length > 1 || categoria ? divNombre(torneo, categoria) : null}
+          onClose={() => setIntercambio(false)}
+          onHecho={(r) => { setIntercambio(false); setMsg({ ok: `Intercambio realizado: ${r.a.nombre} pasó a ${r.a.a} y ${r.b.nombre} a ${r.b.a} (${r.partidos_actualizados} partidos actualizados, mismos horarios).${r.fuera_preferencia.length ? ` ⚠️ ${r.fuera_preferencia.length} partido(s) quedaron fuera del horario preferido de alguna pareja: revisalos.` : ''}` }); onChange(); cargar(); }} />
       )}
       {['pendiente', 'zonas'].includes(estadoCat) && !['finalizado', 'cancelado'].includes(torneo.estado) && (
         <div className="card space-y-2">
