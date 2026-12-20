@@ -464,6 +464,7 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
       {intercambio && (
         <IntercambioParejasModal svc={svc} torneo={torneo} zonas={fx.zonas} division={(torneo.categorias || []).length > 1 || categoria ? divNombre(torneo, categoria) : null}
           onClose={() => setIntercambio(false)}
+          onTrasladado={(r) => { setIntercambio(false); setMsg({ ok: `${r.pareja.nombre} fue trasladada correctamente desde la ${r.origen.nombre} hacia la ${r.destino.nombre}. ${r.origen.nombre}: ${r.origen.parejas_despues} parejas · ${r.destino.nombre}: ${r.destino.parejas_despues} parejas · ${r.partidos.length} partidos generados.${r.sin_programar ? ` ⚠️ ${r.sin_programar} partido(s) quedaron sin horario.` : ''}` }); onChange(); cargar(); }}
           onHecho={(r) => { setIntercambio(false); setMsg({ ok: `Intercambio realizado: ${r.a.nombre} pasó a ${r.a.a} y ${r.b.nombre} a ${r.b.a} (${r.partidos_actualizados} partidos actualizados, mismos horarios).${r.fuera_preferencia.length ? ` ⚠️ ${r.fuera_preferencia.length} partido(s) quedaron fuera del horario preferido de alguna pareja: revisalos.` : ''}` }); onChange(); cargar(); }} />
       )}
       {['pendiente', 'zonas'].includes(estadoCat) && !['finalizado', 'cancelado'].includes(torneo.estado) && (

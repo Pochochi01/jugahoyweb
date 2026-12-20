@@ -99,6 +99,7 @@ export function torneosStaff(client, cid) {
     previewZonas:  (tid, d)    => client.post(`${t(tid)}/zonas/preview`, d),   // siembra en serpiente, sin guardar
     generarZonas:  (tid, d)    => client.post(`${t(tid)}/zonas/generar`, d),
     intercambiarParejasZona: (tid, d) => client.post(`${t(tid)}/zonas/intercambiar-parejas`, d),   // { pareja_a, pareja_b }
+    trasladarParejaZona: (tid, d) => client.post(`${t(tid)}/zonas/trasladar-pareja`, d),           // { pareja_id, zona_origen_id, zona_destino_id, aplicar }
     generarLlave:  (tid, d)    => client.post(`${t(tid)}/llave/generar`, d),
     // Zona Única: sorteo manual del administrador (orden de las parejas empatadas)
     desempate:     (tid, zonaId, orden) => client.put(`${t(tid)}/zonas/${zonaId}/desempate`, { orden }),

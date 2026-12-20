@@ -517,6 +517,97 @@ async function previsualizarZonas(torneo, opts = {}) {
   };
 }
 
+/**
+ * Cruces de UNA zona según la modalidad (extraído de generarZonas; lo reutiliza el traslado de parejas):
+ *   Zona Única → todos contra todos · Relámpago todos contra todos → fixture equilibrado (zona de 5: sorteo +
+ *   compensatorio) · 4 parejas → 1v3 / 2v4 / G1vP2 / G2vP1 (APA) · resto → todos contra todos.
+ * Si hay sorteo lo guarda en la zona. @param ids parejas en orden de numero_zona
+ */
+async function crucesDeZona(torneo, zona, ids, { usuario, transaction: t } = {}) {
+  const cruces = [];
+  let sorteoInfo = null;
+  const key = (n) => `${zona.id}-${n}`;
+  if (fmt.esZonaUnica(torneo)) {
+    // Zona Única: todas contra todas, todos los partidos puntúan (sin compensatorio)
+    fx.roundRobin(ids).forEach(([a, b], k) => cruces.push({ key: key(k + 1), zona_id: zona.id, orden: k + 1, pareja1_id: a, pareja2_id: b, despuesDe: [] }));
+  } else if (fmt.esTodosContraTodos(torneo)) {
+    // Relámpago todos contra todos: todos contra todos equilibrado; zona de 5 → sorteo + compensatorio
+    const semilla = crypto.randomInt(1, 2 ** 31 - 1);
+    const { cruces: fixture, sorteo } = fx.fixtureZonaEquilibrada(ids, fx.rngDesdeSemilla(semilla));
+    fixture.forEach((c, k) => cruces.push({ key: key(k + 1), zona_id: zona.id, orden: k + 1, ...c, despuesDe: [] }));
+    if (sorteo) {
+      await zona.update({
+        pareja_sorteada_id: sorteo.pareja_sorteada_id,
+        sorteo: { ...sorteo, semilla, algoritmo: 'mulberry32', fecha: new Date().toISOString(), usuario: usuario?.nombre || null, usuario_id: usuario?.id || null },
+      }, { transaction: t });
+      sorteoInfo = { zona: zona.nombre, ...sorteo, semilla };
+    }
+  } else if (ids.length === 4) {
+    for (const c of fx.crucesZona4(ids)) {
+      cruces.push({
+        key: key(c.n), zona_id: zona.id, orden: c.n, pareja1_id: c.pareja1_id, pareja2_id: c.pareja2_id,
+        ganador: c.ganador && { key: key(c.ganador.n), slot: c.ganador.slot },
+        perdedor: c.perdedor && { key: key(c.perdedor.n), slot: c.perdedor.slot },
+        despuesDe: c.despuesDe.map(key),
+      });
+    }
+  } else {
+    fx.roundRobin(ids).forEach(([a, b], k) =>
+      cruces.push({ key: key(k + 1), zona_id: zona.id, orden: k + 1, pareja1_id: a, pareja2_id: b, despuesDe: [] }));
+  }
+  return { cruces, sorteo: sorteoInfo };
+}
+
+/**
+ * Programa y crea los partidos de zona (extraído de generarZonas; lo reutiliza el traslado de parejas).
+ * Relámpago (ambas modalidades): una sola pasada en el orden de generación de cada zona
+ * (P1, P2, P3… intercalando zonas); cada partido recibe un horario ≥ al del anterior de su zona.
+ * Resto de modalidades:
+ * 1ª pasada: partidos con parejas definidas (los más restringidos primero);
+ * 2ª pasada: G1vP2 / G2vP1, siempre después de sus dos partidos previos.
+ * @returns cantidad de partidos que quedaron sin horario
+ */
+async function crearPartidosZona(torneo, div, cruces, { slots, porId, deOtras }, t) {
+  const relampago = fmt.esRelampago(torneo);
+  const primeros = relampago ? fx.ordenSecuencial(cruces) : cruces.filter(c => !c.despuesDe.length);
+  const asignacion1 = fx.programar(primeros, slots, porId, { descanso: torneo.descanso_minimo, usados: new Set(deOtras.usados), secuencial: relampago });
+  const usados = new Set([...deOtras.usados, ...[...asignacion1.values()].filter(Boolean).map(a => `${a.field_id}|${a.abs}`)]);
+  const agenda = new Map();
+  for (const c of primeros) {
+    const a = asignacion1.get(c.key);
+    if (!a) continue;
+    for (const pid of [c.pareja1_id, c.pareja2_id]) {
+      if (!agenda.has(pid)) agenda.set(pid, []);
+      agenda.get(pid).push([a.abs, a.abs + torneo.duracion_partido]);
+    }
+  }
+  const asignacion = relampago ? asignacion1 : fx.programar(cruces.filter(c => c.despuesDe.length), slots, porId, {
+    descanso: torneo.descanso_minimo, usados, agenda, previos: asignacion1,
+  });
+
+  // Se crean de atrás hacia adelante para conocer los ids de destino (ganador/perdedor)
+  const idPorKey = new Map();
+  let pendientes = 0;
+  for (const c of [...cruces].sort((x, y) => y.despuesDe.length - x.despuesDe.length)) {
+    const a = asignacion.get(c.key);
+    if (!a) pendientes++;
+    const creado = await TorneoPartido.create({
+      torneo_id: torneo.id, ...dv.div(div), zona_id: c.zona_id, ronda: 'zona', orden: c.orden,
+      pareja1_id: c.pareja1_id, pareja2_id: c.pareja2_id,
+      siguiente_partido_id: c.ganador ? idPorKey.get(c.ganador.key) : null,
+      siguiente_slot: c.ganador?.slot ?? null,
+      perdedor_partido_id: c.perdedor ? idPorKey.get(c.perdedor.key) : null,
+      perdedor_slot: c.perdedor?.slot ?? null,
+      field_id: a?.field_id ?? null, fecha: a?.fecha ?? null, hora: a?.hora ?? null,
+      fuera_preferencia: a?.fuera_preferencia ?? false,
+      estado: a ? 'programado' : 'pendiente',
+      compensatorio: Boolean(c.compensatorio), puntua_pareja1: c.puntua_pareja1 !== false, puntua_pareja2: c.puntua_pareja2 !== false,
+    }, { transaction: t });
+    idPorKey.set(c.key, creado.id);
+  }
+  return pendientes;
+}
+
 async function generarZonas(torneo, { categoria_id, incluirPendientes = false, notificar = true, firma, usuario } = {}) {
   const { tc, cat, parejas, zonas: siembra, firma: actual } = await prepararSiembra(torneo, { categoria_id, incluirPendientes });
   if (firma && firma !== actual) {
@@ -537,7 +628,6 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
 
     // Cruces por zona: 4 parejas → formato 1v3 / 2v4 / G1vP2 / G2vP1 (APA); resto → todos contra todos.
     // Relámpago todos contra todos: siempre todos contra todos (zonas de 5 equilibradas).
-    const rr = fmt.esTodosContraTodos(torneo);
     const sorteos = [];
     const cruces = [];
     for (const [i, grupo] of grupos.entries()) {
@@ -547,79 +637,12 @@ async function generarZonas(torneo, { categoria_id, incluirPendientes = false, n
           { where: { id: p.id }, transaction: t });
       }
       const ids = grupo.map(p => p.id);   // ya vienen en orden de numero_zona
-      const key = (n) => `${zona.id}-${n}`;
-      if (fmt.esZonaUnica(torneo)) {
-        // Zona Única: todas contra todas, todos los partidos puntúan (sin compensatorio)
-        fx.roundRobin(ids).forEach(([a, b], k) => cruces.push({ key: key(k + 1), zona_id: zona.id, orden: k + 1, pareja1_id: a, pareja2_id: b, despuesDe: [] }));
-      } else if (rr) {
-        // Relámpago todos contra todos: todos contra todos equilibrado; zona de 5 → sorteo + compensatorio
-        const semilla = crypto.randomInt(1, 2 ** 31 - 1);
-        const { cruces: fixture, sorteo } = fx.fixtureZonaEquilibrada(ids, fx.rngDesdeSemilla(semilla));
-        fixture.forEach((c, k) => cruces.push({ key: key(k + 1), zona_id: zona.id, orden: k + 1, ...c, despuesDe: [] }));
-        if (sorteo) {
-          await zona.update({
-            pareja_sorteada_id: sorteo.pareja_sorteada_id,
-            sorteo: { ...sorteo, semilla, algoritmo: 'mulberry32', fecha: new Date().toISOString(), usuario: usuario?.nombre || null, usuario_id: usuario?.id || null },
-          }, { transaction: t });
-          sorteos.push({ zona: zona.nombre, ...sorteo, semilla });
-        }
-      } else if (ids.length === 4) {
-        for (const c of fx.crucesZona4(ids)) {
-          cruces.push({
-            key: key(c.n), zona_id: zona.id, orden: c.n, pareja1_id: c.pareja1_id, pareja2_id: c.pareja2_id,
-            ganador: c.ganador && { key: key(c.ganador.n), slot: c.ganador.slot },
-            perdedor: c.perdedor && { key: key(c.perdedor.n), slot: c.perdedor.slot },
-            despuesDe: c.despuesDe.map(key),
-          });
-        }
-      } else {
-        fx.roundRobin(ids).forEach(([a, b], k) =>
-          cruces.push({ key: key(k + 1), zona_id: zona.id, orden: k + 1, pareja1_id: a, pareja2_id: b, despuesDe: [] }));
-      }
+      const r = await crucesDeZona(torneo, zona, ids, { usuario, transaction: t });
+      cruces.push(...r.cruces);
+      if (r.sorteo) sorteos.push(r.sorteo);
     }
 
-    // Relámpago (ambas modalidades): una sola pasada en el orden de generación de cada zona
-    // (P1, P2, P3… intercalando zonas); cada partido recibe un horario ≥ al del anterior de su zona.
-    // Resto de modalidades, sin cambios:
-    // 1ª pasada: partidos con parejas definidas (los más restringidos primero);
-    // 2ª pasada: G1vP2 / G2vP1, siempre después de sus dos partidos previos.
-    const relampago = fmt.esRelampago(torneo);
-    const primeros = relampago ? fx.ordenSecuencial(cruces) : cruces.filter(c => !c.despuesDe.length);
-    const asignacion1 = fx.programar(primeros, slots, porId, { descanso: torneo.descanso_minimo, usados: new Set(deOtras.usados), secuencial: relampago });
-    const usados = new Set([...deOtras.usados, ...[...asignacion1.values()].filter(Boolean).map(a => `${a.field_id}|${a.abs}`)]);
-    const agenda = new Map();
-    for (const c of primeros) {
-      const a = asignacion1.get(c.key);
-      if (!a) continue;
-      for (const pid of [c.pareja1_id, c.pareja2_id]) {
-        if (!agenda.has(pid)) agenda.set(pid, []);
-        agenda.get(pid).push([a.abs, a.abs + torneo.duracion_partido]);
-      }
-    }
-    const asignacion = relampago ? asignacion1 : fx.programar(cruces.filter(c => c.despuesDe.length), slots, porId, {
-      descanso: torneo.descanso_minimo, usados, agenda, previos: asignacion1,
-    });
-
-    // Se crean de atrás hacia adelante para conocer los ids de destino (ganador/perdedor)
-    const idPorKey = new Map();
-    let pendientes = 0;
-    for (const c of [...cruces].sort((x, y) => y.despuesDe.length - x.despuesDe.length)) {
-      const a = asignacion.get(c.key);
-      if (!a) pendientes++;
-      const creado = await TorneoPartido.create({
-        torneo_id: torneo.id, ...dv.div(tc), zona_id: c.zona_id, ronda: 'zona', orden: c.orden,
-        pareja1_id: c.pareja1_id, pareja2_id: c.pareja2_id,
-        siguiente_partido_id: c.ganador ? idPorKey.get(c.ganador.key) : null,
-        siguiente_slot: c.ganador?.slot ?? null,
-        perdedor_partido_id: c.perdedor ? idPorKey.get(c.perdedor.key) : null,
-        perdedor_slot: c.perdedor?.slot ?? null,
-        field_id: a?.field_id ?? null, fecha: a?.fecha ?? null, hora: a?.hora ?? null,
-        fuera_preferencia: a?.fuera_preferencia ?? false,
-        estado: a ? 'programado' : 'pendiente',
-        compensatorio: Boolean(c.compensatorio), puntua_pareja1: c.puntua_pareja1 !== false, puntua_pareja2: c.puntua_pareja2 !== false,
-      }, { transaction: t });
-      idPorKey.set(c.key, creado.id);
-    }
+    const pendientes = await crearPartidosZona(torneo, tc, cruces, { slots, porId, deOtras }, t);
 
     await tc.update({ estado: 'zonas' }, { transaction: t });
     await sincronizarEstado(torneo, t);
@@ -1601,6 +1624,7 @@ module.exports = {
   categoriasDe, resolverCategoria, sincronizarEstado, modificarPuntaje, historialPuntajes,
   previsualizarZonas, prepararSiembra, historialZonas, historialPartido, configurarInicioLlave, llavePrevista, simularLlaves,
   programarPrevista, borrarLlave,
+  crucesDeZona, crearPartidosZona, estadoAgenda, borrarPartidos,
 };
 
 /** Historial de armados de zonas del torneo (auditoría). */

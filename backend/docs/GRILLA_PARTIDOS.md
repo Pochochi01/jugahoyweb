@@ -224,3 +224,18 @@ Test: `npm run test:torneos:grilla:resultado`.
 - **Escritura**: no hay ningún endpoint público de escritura nuevo; todas las rutas administrativas
   siguen bajo `/club/:id/...` con autenticación y permisos (401 sin sesión).
 - Test: `npm run test:torneos:publico:grilla`.
+
+## Trasladar una pareja a otra zona (sin reemplazo)
+
+- Mismo modal que "Intercambiar parejas" (Torneos → Partidos), con selector **Intercambiar dos parejas / Trasladar una pareja**.
+- `POST /api/torneos/club/:id/torneos/:tid/zonas/trasladar-pareja { pareja_id, zona_origen_id?, zona_destino_id, aplicar }`
+  (mismo permiso que el intercambio y el armado de zonas). `aplicar=false` = **vista previa**: ejecuta todo
+  en una transacción y la revierte, así que muestra exactamente lo que va a pasar.
+- Servicio `zonasIntercambio.trasladarPareja`: borra los partidos de las DOS zonas (solo si ninguno tiene
+  resultado, está en curso o jugado, y la llave no existe) y los regenera con los mismos helpers de
+  "Generar zonas" (`torneoService.crucesDeZona` + `crearPartidosZona`), programándolos en los turnos libres.
+  Todos contra todos: 3 parejas = 3 partidos, 4 = 6, 5 = 8 (sorteo + compensatorio). Tradicional: 4 = formato APA.
+- Límites: la zona de origen no puede quedar con menos de 3 parejas (ni menos que las que clasifican);
+  relámpago todos contra todos admite zonas de hasta 5.
+- Auditoría: `torneo_zona_historial` con `metodo='traslado_pareja'` y los partidos reemplazados (con horarios).
+- Test: `npm run test:torneos:traslado`.
