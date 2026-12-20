@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Play, Eye, EyeOff, RefreshCw, Lock, ArrowLeftRight, ArrowRight, X, Undo2, SkipForward, MoveRight, Sparkles, Ban } from 'lucide-react';
 import { errMsg, fechaCorta } from '../../utils/torneos';
+import ResultadoModal from './ResultadoModal';
 
 /**
  * Grilla de partidos: orden de juego general del torneo (todas las divisiones juntas).
@@ -46,11 +47,12 @@ const EtiquetaDiv = ({ p, className = '' }) => {
 function Tarjeta({ p, seleccion = 0, puedeMover, onTocar, compacta = false }) {
   const e = ESTADO[p.estado] || ESTADO.pendiente;
   const col = colorDiv(p);
-  const tocable = puedeMover && p.intercambiable;
+  const cargable = p.estado === 'en_curso' && p.habilitado && Boolean(onTocar);   // EN CURSO → cargar resultado
+  const tocable = (puedeMover && p.intercambiable) || cargable;
   // Selección: anillo NEUTRO (negro / blanco en oscuro) + número 1 / 2, distinto de los colores de división
   return (
     <button type="button" onClick={() => onTocar?.(p)} disabled={!onTocar}
-      aria-pressed={seleccion > 0} aria-label={`Partido ${p.numero}, ${p.division}, ${p.cancha}, orden ${p.orden}, ${e.label}${seleccion ? `, seleccionado ${seleccion}º` : ''}`}
+      aria-pressed={seleccion > 0} aria-label={`Partido ${p.numero}, ${p.division}, ${p.cancha}, orden ${p.orden}, ${e.label}${seleccion ? `, seleccionado ${seleccion}º` : ''}${cargable ? ', tocar para cargar el resultado' : ''}`}
       style={{ backgroundColor: col.fondo }}
       className={`relative w-full min-w-0 text-left rounded-xl border-2 pl-4 pr-2.5 py-2.5 overflow-hidden transition-shadow touch-manipulation ${e.card}
         ${seleccion ? 'ring-4 ring-offset-2 ring-offset-background ring-foreground' : ''} ${tocable ? 'hover:shadow-md cursor-pointer' : 'cursor-default'}`}>
@@ -74,7 +76,8 @@ function Tarjeta({ p, seleccion = 0, puedeMover, onTocar, compacta = false }) {
           </>
         ) : <div className="italic text-muted-foreground">Parejas a definir (esperan resultados)</div>}
       </div>
-      {!p.intercambiable && <Lock className="absolute bottom-2 right-2 w-3 h-3 text-muted-foreground" aria-label="No se puede mover" />}
+      {cargable && <div className="mt-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold text-center py-1.5">Cargar resultado</div>}
+      {!p.intercambiable && !cargable && <Lock className="absolute bottom-2 right-2 w-3 h-3 text-muted-foreground" aria-label="No se puede mover" />}
     </button>
   );
 }
@@ -120,6 +123,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
   const [destino, setDestino] = useState(null);   // slot libre elegido para MOVER el partido (a confirmar)
   const [soloConPartidos, setSoloConPartidos] = useState(false);
   const [optim, setOptim] = useState(null);       // vista previa de "Optimizar"
+  const [cargando, setCargando] = useState(null); // partido EN CURSO con el modal de resultado abierto
   const [verProximos, setVerProximos] = useState(false);
   const [aviso, setAviso] = useState(null);       // { tipo, texto, deshacer? }
   const [ocupado, setOcupado] = useState(false);
@@ -131,9 +135,9 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
   useEffect(() => { cargar(); }, [cargar]);
   // Se actualiza sola mientras se juega (resultados cargados desde otro dispositivo)
   useEffect(() => {
-    const t = setInterval(() => { if (!document.hidden && !sel && !ocupado) cargar(); }, 20000);
+    const t = setInterval(() => { if (!document.hidden && !sel && !ocupado && !cargando) cargar(); }, 20000);
     return () => clearInterval(t);
-  }, [cargar, sel, ocupado]);
+  }, [cargar, sel, ocupado, cargando]);
   const cancelar = () => { setSel(null); setSel2(null); setDestino(null); };
   useEffect(() => {
     const esc = (e) => { if (e.key === 'Escape') { setSel(null); setSel2(null); setDestino(null); } };
@@ -189,7 +193,21 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
       onChange?.();
     } catch (e) { setOptim(null); avisar({ tipo: 'error', texto: errMsg(e) }); cargar(); } finally { setOcupado(false); }
   };
+  // EN CURSO → modal de resultado existente (ResultadoModal). Al guardar, el backend finaliza el partido y,
+  // en la misma transacción, arranca el PRÓXIMO de esa cancha (avanzar_siguiente).
+  const abrirResultado = (p) => { if (!ocupado && p.estado === 'en_curso' && p.habilitado) { setSel(null); setSel2(null); setDestino(null); setCargando(p); } };
+  const guardarResultado = async (d) => {
+    const p = cargando;
+    const r = await svc.setResultado(torneo.id, p.id, { ...d, avanzar_siguiente: puedeJugar });   // si falla, el modal muestra el error y no cambia nada
+    setCargando(null);
+    const ng = await svc.grilla(torneo.id, { todas }).catch(() => null);
+    if (ng) setG(ng);
+    const sig = r.avance?.iniciado && ng ? todos(ng).find(x => x.id === r.avance.iniciado) : null;
+    avisar({ tipo: 'ok', texto: `Partido ${p.numero} FINALIZADO.${sig ? ` ${sig.cancha}: arrancó el Partido ${sig.numero} (EN CURSO).` : r.avance ? ` ${p.cancha} queda libre: no hay un próximo partido habilitado en esa cancha.` : ''}${r.llave && !r.llave.error ? ' Zonas terminadas: se armó la llave.' : ''}` });
+    onChange?.();
+  };
   const tocar = (p) => {
+    if (!sel && p.estado === 'en_curso') { abrirResultado(p); return; }
     if (ocupado || !puedeMover) return;
     if (!sel) {
       if (!p.intercambiable) { avisar({ tipo: 'error', texto: p.estado === 'finalizado' ? 'Un partido finalizado no se mueve.' : 'Un partido EN CURSO no se mueve.' }); return; }
@@ -221,6 +239,11 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
 
   return (
     <div className="space-y-4 min-w-0">
+      {cargando && (
+        <ResultadoModal torneo={torneo} categoriaNombre={cargando.division}
+          p={{ ...cargando, orden: cargando.orden_zona, pareja1: { nombre: cargando.pareja1 }, pareja2: { nombre: cargando.pareja2 }, resultado: null, estado: 'programado' }}
+          onClose={() => setCargando(null)} onSave={guardarResultado} />
+      )}
       {/* Barra de acciones */}
       <div className="card flex flex-wrap items-center gap-2">
         <div className="min-w-0 mr-auto">
@@ -264,7 +287,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
       )}
 
       {puedeMover && (
-        <p className="text-xs text-muted-foreground flex items-center gap-1.5"><ArrowLeftRight className="w-3.5 h-3.5 shrink-0" /> Tocá un partido y después otro partido para intercambiarlos, o un slot libre para moverlo ahí (se confirma antes de aplicar). Los partidos en curso y finalizados no se mueven.</p>
+        <p className="text-xs text-muted-foreground flex items-center gap-1.5"><ArrowLeftRight className="w-3.5 h-3.5 shrink-0" /> Tocá un partido y después otro partido para intercambiarlos, o un slot libre para moverlo ahí (se confirma antes de aplicar). Tocá un partido EN CURSO para cargar su resultado: al guardarlo queda FINALIZADO y arranca el próximo de esa cancha.</p>
       )}
       {sel && (
         <div className="sticky top-2 z-20 rounded-xl border-2 border-foreground bg-background/95 backdrop-blur px-3 py-2 text-sm shadow-lg space-y-2" role="status">
@@ -331,7 +354,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
                       <button type="button" className="btn-outline text-xs min-h-[36px]" disabled={ocupado} onClick={() => siguiente({ field_id: c.field_id, cancha: c.nombre })}><SkipForward className="w-3.5 h-3.5" /> Iniciar siguiente</button>
                     )}
                   </div>
-                  {ec ? <Tarjeta p={ec} compacta /> : <div className="text-xs text-muted-foreground rounded-lg border border-dashed border-border px-2 py-3 text-center">{iniciado ? 'Cancha libre' : 'Sin iniciar'}</div>}
+                  {ec ? <Tarjeta p={ec} compacta onTocar={abrirResultado} /> : <div className="text-xs text-muted-foreground rounded-lg border border-dashed border-border px-2 py-3 text-center">{iniciado ? 'Cancha libre' : 'Sin iniciar'}</div>}
                   {verProximos && (px ? <Tarjeta p={px} compacta /> : <div className="text-xs text-muted-foreground px-2">Sin próximos en esta cancha</div>)}
                 </div>
               );
@@ -368,7 +391,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
           </h3>
           <div className="grid gap-2" style={columnas}>
             {o.celdas.map(c => (c.partido
-              ? <Tarjeta key={c.field_id} p={c.partido} seleccion={sel?.id === c.partido.id ? 1 : sel2?.id === c.partido.id ? 2 : 0} puedeMover={puedeMover} onTocar={puedeMover ? tocar : null} />
+              ? <Tarjeta key={c.field_id} p={c.partido} seleccion={sel?.id === c.partido.id ? 1 : sel2?.id === c.partido.id ? 2 : 0} puedeMover={puedeMover} onTocar={tocar} />
               : <SlotVacio key={c.field_id} celda={c} cancha={g.canchas.find(x => x.field_id === c.field_id)?.nombre} moviendo={puedeMover && sel && !sel2 ? sel : null}
                   elegido={destino?.field_id === c.field_id && destino?.hora === c.hora && destino?.fecha === c.fecha} onElegir={elegirSlot} />))}
           </div>

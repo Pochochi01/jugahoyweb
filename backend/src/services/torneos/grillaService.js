@@ -138,6 +138,9 @@ async function grilla(torneo, { todas = false } = {}) {
       division: dv.nombreDivision(p.categoria_id || torneo.categoria, p.genero || torneo.genero, personalizados.get(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero))), division_clave: dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero),
       division_color: colorDe.get(dv.clave(p.categoria_id || torneo.categoria, p.genero || torneo.genero)) ?? 0,
       instancia: p.ronda === 'zona' ? `${p.zona?.nombre || 'Zona'} · P${p.orden}` : RONDA[p.ronda] || p.ronda,
+      // Para el modal de resultado (mismo formato que el fixture)
+      ronda: p.ronda, zona: p.zona?.nombre || null, orden_zona: p.orden,
+      compensatorio: Boolean(p.compensatorio), puntua_pareja1: p.puntua_pareja1 !== false, puntua_pareja2: p.puntua_pareja2 !== false,
       iniciado_at: p.iniciado_at,
       // Bloqueado para intercambiar: finalizado o en curso
       intercambiable: !finalizado(p) && !enCurso(p),
@@ -540,4 +543,4 @@ async function iniciarSiguiente(torneo, fieldId, { usuario = {} } = {}) {
   return { ok: true, iniciado: r.partido.id, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
 }
 
-module.exports = { grilla, intercambiar, mover, optimizar, iniciarTorneo, iniciarSiguiente };
+module.exports = { grilla, intercambiar, mover, optimizar, iniciarTorneo, iniciarSiguiente, arrancarCancha };

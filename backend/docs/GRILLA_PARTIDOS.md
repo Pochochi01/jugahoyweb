@@ -187,3 +187,23 @@ recalculadas, `fuera_preferencia` recalculado e informado. Auditoría en `torneo
 Mismo permiso que armar zonas (acceso al módulo del club).
 
 Test: `npm run test:torneos:grilla:slots`.
+
+## Cargar resultado desde la grilla (EN CURSO → FINALIZADO → arranca el PRÓXIMO)
+
+Tocar una tarjeta EN CURSO (en la grilla o en "En curso y próximos") abre el `ResultadoModal` existente (mismas
+reglas de validación por fase). Al guardar, el frontend llama al endpoint de siempre
+`PUT /partidos/:id/resultado` con `avanzar_siguiente: true`.
+
+`torneoService.registrarResultado(..., { avanzarSiguiente })`, en UNA transacción:
+1. lock del torneo (serializa con "Iniciar torneo" / "Iniciar siguiente") y del partido;
+2. guarda el resultado y lo finaliza (`jugado` / `walkover`), avance en la llave, tablas — todo como antes;
+3. si el partido estaba EN CURSO (`iniciado_at` y sin resultado previo) y el torneo está iniciado, `grillaService.arrancarCancha`
+   inicia el PRÓXIMO de esa misma cancha: el primero de su columna (orden de la grilla) sin terminar ni iniciar,
+   con las dos parejas definidas y que no estén jugando en otra cancha (mismo criterio que "Iniciar siguiente").
+Si el resultado es inválido o algo falla, no se guarda nada ni se activa otro partido. Una corrección de un partido ya
+finalizado no avanza. Dos guardados simultáneos: el lock serializa; el segundo es una corrección (un solo resultado,
+un solo avance). Sin `avanzar_siguiente` (sección Partidos, otras pantallas) el comportamiento no cambia. El avance
+requiere el permiso `tournament.play.manage` (si no, solo se guarda el resultado). Respuesta: `avance: { field_id, iniciado }`
+(`iniciado: null` si no hay próximo habilitado).
+
+Test: `npm run test:torneos:grilla:resultado`.

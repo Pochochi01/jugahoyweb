@@ -1,4 +1,5 @@
 'use strict';
+const permisos = require('../services/torneos/torneoPermisos');
 /**
  * controllers/torneoResultadosController.js
  * Carga / corrección / borrado de resultados. La lógica (tabla de posiciones,
@@ -31,7 +32,10 @@ async function upsert(req, res) {
     const quien = req.user
       ? { id: req.user.id, nombre: `${req.user.nombre} ${req.user.apellido || ''}`.trim() }
       : req.organizador ? { id: null, nombre: `${req.organizador.nombre || req.organizador.usuario} (organizador)` } : {};
-    res.json(await svc.registrarResultado(req.torneo, req.params.partidoId, req.body || {}, { usuario: quien }));
+    const { avanzar_siguiente: avanzar, ...datos } = req.body || {};
+    // avanzar_siguiente (Grilla): al finalizar un partido EN CURSO, su cancha arranca el PRÓXIMO (requiere permiso de juego)
+    const avanzarSiguiente = avanzar === true && permisos.puede(req, 'tournament.play.manage');
+    res.json(await svc.registrarResultado(req.torneo, req.params.partidoId, datos, { usuario: quien, avanzarSiguiente }));
     // Notificaciones push de resultado / clasificación / final: en segundo plano, sin demorar la respuesta
     require('../jobs/tournamentNotifications').dispararResultados();
   } catch (err) { send(res, err); }

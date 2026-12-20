@@ -1201,9 +1201,12 @@ async function dependientes(partido, t) {
  * @param {{sets?: number[][], tie_breaks?: Array<number[]|null>, walkover_ganador?: 1|2}} data
  * @param {{ usuario?: { id?: number, nombre?: string } }} [opts]  quién carga (auditoría)
  */
-async function registrarResultado(torneo, partidoId, data, { usuario = {} } = {}) {
+async function registrarResultado(torneo, partidoId, data, { usuario = {}, avanzarSiguiente = false } = {}) {
   const avisos = [];
+  let avance = null;
   await sequelize.transaction(async (t) => {
+    // Grilla: el avance automático se serializa con "Iniciar torneo" / "Iniciar siguiente" (lock del torneo)
+    if (avanzarSiguiente) await Torneo.findByPk(torneo.id, { lock: t.LOCK.UPDATE, transaction: t });
     const partido = await TorneoPartido.findOne({
       where: { id: partidoId, torneo_id: torneo.id }, lock: t.LOCK.UPDATE, transaction: t,
     });
@@ -1242,6 +1245,8 @@ async function registrarResultado(torneo, partidoId, data, { usuario = {} } = {}
       where: { partido_id: partido.id }, defaults: { partido_id: partido.id, ...datosRes }, transaction: t,
     });
     await res.update(datosRes, { transaction: t });
+    // ¿Estaba EN CURSO? (iniciado y todavía sin resultado). Una corrección de un partido ya finalizado no avanza nada.
+    const estabaEnCurso = Boolean(partido.iniciado_at) && !['jugado', 'walkover'].includes(partido.estado);
     await partido.update({ estado: wo ? 'walkover' : 'jugado' }, { transaction: t });
 
     // Avance: ganador (llave y zonas de 4) y perdedor (zonas de 4)
@@ -1268,6 +1273,13 @@ async function registrarResultado(torneo, partidoId, data, { usuario = {} } = {}
         if (siguiente?.pareja1_id && siguiente?.pareja2_id) avisos.push({ tipo: 'proximo', partidoId: siguiente.id });
       }
     }
+    // Grilla: EN CURSO → FINALIZADO y la cancha liberada arranca su PRÓXIMO (mismo criterio que "Iniciar siguiente":
+    // primer partido de ESA cancha sin terminar ni iniciar, con las dos parejas definidas y libres). En la misma
+    // transacción: si algo falla no queda ni el resultado ni el avance.
+    if (avanzarSiguiente && estabaEnCurso && torneo.iniciado_at && partido.field_id) {
+      const r = await require('./grillaService').arrancarCancha(torneo, partido.field_id, t);
+      avance = { field_id: partido.field_id, iniciado: r.partido?.id || null };
+    }
   });
 
   await despacharAvisos(torneo, avisos);
@@ -1282,7 +1294,7 @@ async function registrarResultado(torneo, partidoId, data, { usuario = {} } = {}
     const pendientes = await TorneoPartido.count({ where: { torneo_id: torneo.id, ...divJugado, ronda: 'zona', estado: { [Op.notIn]: ['jugado', 'walkover'] } } });
     if (pendientes === 0) llave = await generarLlave(fresh, { categoria_id: dv.claveDe(divJugado) }).catch(err => ({ error: err.message }));
   }
-  return { ok: true, llave };
+  return { ok: true, llave, ...(avanzarSiguiente && { avance }) };
 }
 
 /**
