@@ -159,6 +159,7 @@ export const torneosPublic = {
   list:       (complexId) => api.get(complexId ? `/torneos/public/club/${complexId}` : '/torneos/public'),
   get:        (tid)       => api.get(`/torneos/public/${tid}`),
   fixture:    (tid, categoria_id) => api.get(`/torneos/public/${tid}/fixture`, { params: categoria_id ? { categoria_id } : {} }),
+  grilla:     (tid)       => api.get(`/torneos/public/${tid}/grilla`),
   ranking:    (tid, categoria_id) => api.get(`/torneos/public/${tid}/ranking`, { params: categoria_id ? { categoria_id } : {} }),
   miPareja:   (tid, dni)  => api.get(`/torneos/public/${tid}/mi-pareja`, { params: { dni } }),
   inscribir:  (tid, d)    => api.post(`/torneos/public/${tid}/inscripciones`, d),

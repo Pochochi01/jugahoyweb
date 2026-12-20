@@ -13,7 +13,7 @@ import ResultadoModal from './ResultadoModal';
  * Todo se valida en el backend (services/torneos/grillaService.js).
  */
 // Estado → BORDE + etiqueta (el fondo queda para la división: no se mezclan los dos significados)
-const ESTADO = {
+export const ESTADO = {
   en_curso:   { label: 'EN CURSO',   card: 'border-emerald-500',      badge: 'bg-emerald-600 text-white' },
   proximo:    { label: 'PRÓXIMO',    card: 'border-amber-400',        badge: 'bg-amber-400 text-black' },
   pendiente:  { label: 'PENDIENTE',  card: 'border-border',           badge: 'bg-muted text-muted-foreground' },
@@ -28,7 +28,7 @@ const ESTADO = {
  * Más de 12 divisiones: el color se repite pero la franja pasa a RAYADA y la etiqueta sigue escrita.
  */
 const PALETA = ['#2563eb', '#ea580c', '#7c3aed', '#dc2626', '#0891b2', '#db2777', '#4338ca', '#92400e', '#0d9488', '#c026d3', '#475569', '#9f1239'];
-const colorDiv = (p) => {
+export const colorDiv = (p) => {
   const i = Math.max(0, Number(p?.division_color) || 0);
   const c = PALETA[i % PALETA.length];
   const rayada = i >= PALETA.length;
@@ -39,7 +39,7 @@ const colorDiv = (p) => {
   };
 };
 /** Etiqueta sólida con el nombre de la división (identificación sin depender solo del color). */
-const EtiquetaDiv = ({ p, className = '' }) => {
+export const EtiquetaDiv = ({ p, className = '' }) => {
   const col = colorDiv(p);
   return <span className={`inline-block max-w-full truncate rounded px-1.5 py-0.5 text-[11px] font-bold text-white ${className}`} style={{ backgroundColor: col.c }}>{p.division}</span>;
 };

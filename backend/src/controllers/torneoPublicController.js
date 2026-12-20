@@ -18,6 +18,8 @@ const send = (res, err) => res.status(err.status || 500).json({ message: err.mes
 const VISIBLE = { [Op.notIn]: ['borrador'] };
 
 async function torneoVisible(id) {
+  // Identificador estrictamente numérico: "12 OR 1=1", "12abc", etc. → 404 (sin casteos implícitos de MySQL)
+  if (!/^\d{1,10}$/.test(String(id))) throw svc.httpError(404, 'Torneo no encontrado');
   const t = await Torneo.findOne({
     where: { id, estado: VISIBLE, deporte: 'padel' },
     include: [{ model: Complex, as: 'club', attributes: ['id', 'nombre', 'ciudad', 'direccion'] }],
@@ -54,6 +56,14 @@ async function fixture(req, res) {
   try {
     const t = await torneoVisible(req.params.torneoId);
     res.json({ torneo: await conCategorias(t, { publico: true }), ...(await svc.fixture(t, { publico: true, categoria_id: req.query.categoria_id })) });
+  } catch (err) { send(res, err); }
+}
+
+/** GET /public/:torneoId/grilla — grilla de partidos de solo lectura (lista blanca de campos). */
+async function grilla(req, res) {
+  try {
+    const t = await torneoVisible(req.params.torneoId);
+    res.json(await require('../services/torneos/grillaService').grillaPublica(t));
   } catch (err) { send(res, err); }
 }
 
@@ -131,4 +141,4 @@ async function ticket(req, res) {
   } catch (err) { send(res, err); }
 }
 
-module.exports = { listar, detalle, fixture, ranking, miPareja, ticket };
+module.exports = { listar, detalle, fixture, grilla, ranking, miPareja, ticket };

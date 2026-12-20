@@ -50,6 +50,7 @@ const incluir = [
   { model: m.TorneoPareja, as: 'pareja1', include: [{ model: m.TorneoJugador, as: 'jugadores', attributes: ['id', 'nombre'] }] },
   { model: m.TorneoPareja, as: 'pareja2', include: [{ model: m.TorneoJugador, as: 'jugadores', attributes: ['id', 'nombre'] }] },
   { model: m.TorneoZona, as: 'zona', attributes: ['id', 'nombre'] },
+  { model: m.TorneoResultado, as: 'resultado', attributes: ['sets', 'tie_breaks', 'ganador_id', 'is_walkover'] },
 ];
 
 /** Minutos absolutos desde el primer día del torneo (para comparar horarios). */
@@ -142,6 +143,11 @@ async function grilla(torneo, { todas = false } = {}) {
       ronda: p.ronda, zona: p.zona?.nombre || null, orden_zona: p.orden,
       compensatorio: Boolean(p.compensatorio), puntua_pareja1: p.puntua_pareja1 !== false, puntua_pareja2: p.puntua_pareja2 !== false,
       iniciado_at: p.iniciado_at,
+      // Resultado (solo lectura): sets desde el punto de vista de pareja1; ganador 1 / 2
+      resultado: p.resultado ? {
+        sets: p.resultado.sets, tie_breaks: p.resultado.tie_breaks || null, walkover: Boolean(p.resultado.is_walkover),
+        ganador: p.resultado.ganador_id == null ? null : p.resultado.ganador_id === p.pareja1_id ? 1 : 2,
+      } : null,
       // Bloqueado para intercambiar: finalizado o en curso
       intercambiable: !finalizado(p) && !enCurso(p),
     };
@@ -167,6 +173,32 @@ async function grilla(torneo, { todas = false } = {}) {
     proximos: canchas.map(c => ({ field_id: c.field_id, cancha: c.nombre, partido: porId.get(proximoPorCancha.get(c.field_id)) || null })),
     totales: { partidos: partidos.length, finalizados: partidos.filter(finalizado).length, en_curso: partidos.filter(enCurso).length },
     slots: { total: enGrilla.length, libres: cuenta('libre'), ocupados: cuenta('ocupado'), bloqueados: cuenta('bloqueado') },
+  };
+}
+
+/**
+ * Vista PÚBLICA (sin login) de la grilla: misma fuente de datos que la administración, pero con
+ * LISTA BLANCA de campos. No expone estados de slots ajenos (reservas, clases, otros torneos),
+ * usuarios que iniciaron el torneo, ids internos de jugadores ni datos de contacto.
+ * Las divisiones ocultas (menos de 3 inscripciones) nunca se incluyen.
+ */
+async function grillaPublica(torneo) {
+  const g = await grilla(torneo);
+  const P = (p) => p && ({
+    id: p.id, numero: p.numero, estado: p.estado, cancha: p.cancha, field_id: p.field_id, fecha: p.fecha, hora: p.hora,
+    pareja1: p.pareja1, pareja2: p.pareja2, division: p.division, division_color: p.division_color,
+    instancia: p.instancia, resultado: p.resultado,
+  });
+  return {
+    torneo: { id: g.torneo.id, nombre: g.torneo.nombre, iniciado: Boolean(g.torneo.iniciado_at) },
+    canchas: g.canchas.map(c => ({ field_id: c.field_id, nombre: c.nombre })),
+    // Solo horarios con partidos: los turnos vacíos revelarían la ocupación del complejo
+    ordenes: g.ordenes.filter(o => o.con_partidos).map(o => ({
+      orden: o.orden, fecha: o.fecha, hora: o.hora, celdas: o.celdas.map(c => ({ field_id: c.field_id, partido: P(c.partido) })),
+    })),
+    en_curso: g.en_curso.map(x => ({ cancha: x.cancha, partido: P(x.partido) })),
+    proximos: g.proximos.map(x => ({ cancha: x.cancha, partido: P(x.partido) })),
+    totales: g.totales,
   };
 }
 
@@ -543,4 +575,4 @@ async function iniciarSiguiente(torneo, fieldId, { usuario = {} } = {}) {
   return { ok: true, iniciado: r.partido.id, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
 }
 
-module.exports = { grilla, intercambiar, mover, optimizar, iniciarTorneo, iniciarSiguiente, arrancarCancha };
+module.exports = { grilla, grillaPublica, intercambiar, mover, optimizar, iniciarTorneo, iniciarSiguiente, arrancarCancha };

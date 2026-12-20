@@ -1,17 +1,18 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
-import { Trophy, CalendarDays, Users, CreditCard, Download, MapPin } from 'lucide-react';
+import { Trophy, CalendarDays, Users, CreditCard, Download, MapPin, LayoutGrid } from 'lucide-react';
 import { torneosPublic, uploadUrl } from '../../services/torneosService';
 import InscripcionForm from '../../components/torneos/InscripcionForm';
 import { TablaZona, ZonaGrilla, Bracket, RankingJugadores } from '../../components/torneos/FixtureViews';
 import { CategoriaTabs } from '../../components/torneos/CategoriasSelect';
+import GrillaPublica from '../../components/torneos/GrillaPublica';
 import { ResumenRelampago } from '../../components/torneos/FormatoRelampago';
 import { nombreFormato } from '../../utils/formatoPartido';
 import {
   ESTADO_TORNEO, ESTADO_PAGO, GENEROS, TIPO_TORNEO, catLabel, money, fechaCorta, setsTxt, RONDA_LABEL, errMsg, catsTexto, generosTexto, divisionesTexto,
 } from '../../utils/torneos';
 
-const Wrap = ({ children }) => <div className="min-h-screen bg-background"><div className="max-w-5xl mx-auto p-4 md:p-6 space-y-5">{children}</div></div>;
+const Wrap = ({ children }) => <div className="min-h-screen bg-background overflow-x-hidden"><div className="max-w-5xl mx-auto p-4 md:p-6 space-y-5">{children}</div></div>;
 const Loader = () => <div className="flex justify-center py-20"><div className="animate-spin rounded-full h-8 w-8 border-2 border-primary border-t-transparent" /></div>;
 
 async function irAPagar(parejaId) {
@@ -51,8 +52,11 @@ export function TorneoPublicPage() {
   const [tab, setTab] = useState(params.get('pareja') ? 'mi' : 'info');
   const [error, setError] = useState('');
   const [categoria, setCategoria] = useState(null);   // cuadro visible (torneos con varias categorías)
+  const [grilla, setGrilla] = useState(null);         // grilla de partidos (solo lectura)
 
-  useEffect(() => { torneosPublic.get(id).then(setTorneo).catch(e => setError(errMsg(e))); }, [id]);
+  useEffect(() => { torneosPublic.get(id).then(setTorneo).catch(e => setError(e?.message === 'Torneo no encontrado' ? 'Este torneo no está disponible para consulta pública.' : errMsg(e))); }, [id]);
+  // Grilla: se carga al abrir la pestaña y se refresca con el fixture mientras se juega
+  useEffect(() => { if (tab === 'grilla') torneosPublic.grilla(id).then(setGrilla).catch(() => setGrilla({ ordenes: [] })); }, [id, tab]);
   useEffect(() => {
     torneosPublic.fixture(id, categoria).then(r => { setFx(r); if (!categoria && r.division) setCategoria(r.division); }).catch(() => {});
     torneosPublic.ranking(id, categoria).then(setRanking).catch(() => {});
@@ -64,9 +68,10 @@ export function TorneoPublicPage() {
       if (document.hidden) return;
       torneosPublic.fixture(id, categoria).then(setFx).catch(() => {});
       torneosPublic.ranking(id, categoria).then(setRanking).catch(() => {});
+      if (tab === 'grilla') torneosPublic.grilla(id).then(setGrilla).catch(() => {});
     }, 30000);
     return () => clearInterval(t);
-  }, [id, categoria, torneo?.estado]);
+  }, [id, categoria, torneo?.estado, tab]);
 
   if (error) return <Wrap><div className="card text-red-400">{error}</div></Wrap>;
   if (!torneo) return <Loader />;
@@ -75,6 +80,7 @@ export function TorneoPublicPage() {
     ['info', 'Torneo', Trophy],
     ...(torneo.estado === 'inscripcion' ? [['inscripcion', 'Inscribirme', Users]] : []),
     ['mi', 'Mis partidos', CreditCard],
+    ['grilla', 'Grilla', LayoutGrid],
     ['fixture', 'Fixture', CalendarDays],
     ['llave', 'Llave', Trophy],
     ['posiciones', 'Posiciones', Users],
@@ -128,6 +134,7 @@ export function TorneoPublicPage() {
       {tab === 'fixture' && (fx?.zonas?.length
         ? <div className="grid xl:grid-cols-2 gap-4 items-start">{fx.zonas.map(z => <ZonaGrilla key={z.zona_id} zona={z} />)}</div>
         : <p className="text-sm text-muted-foreground">El fixture se publica al cerrar la inscripción.</p>)}
+      {tab === 'grilla' && <GrillaPublica data={grilla} />}
       {tab === 'llave' && <Bracket llave={fx?.llave} campeonId={fx?.campeon} prevista={fx?.llave_prevista} />}
       {tab === 'posiciones' && (
         <div className="space-y-5">

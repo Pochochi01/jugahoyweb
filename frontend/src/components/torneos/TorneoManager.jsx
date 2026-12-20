@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, Fragment } from 'react';
+import PaginaPublicaMenu from './PaginaPublicaMenu';
 import {
   ArrowLeft, Settings, MapPin, Users, CalendarDays, GitBranch, BarChart2, MessageCircle,
-  ImagePlus, ExternalLink, RefreshCw, Check, X, Pencil, Send, Smartphone, Download, LayoutGrid, ArrowLeftRight,
+  ImagePlus, RefreshCw, Check, X, Pencil, Send, Smartphone, Download, LayoutGrid, ArrowLeftRight,
 } from 'lucide-react';
 import TorneoForm from './TorneoForm';
 import HorariosEditor from './HorariosEditor';
@@ -101,9 +102,7 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href={`/torneos/${torneo.id}`} target="_blank" rel="noreferrer" className="btn-outline text-sm flex items-center gap-1">
-            <ExternalLink className="w-4 h-4" /> Página pública
-          </a>
+          <PaginaPublicaMenu torneo={torneo} />
           {torneo.estado === 'borrador' && <button className="btn-primary text-sm" onClick={() => cambiarEstado('inscripcion')}>Abrir inscripción</button>}
           {torneo.estado === 'inscripcion' && <button className="btn-outline text-sm" onClick={() => cambiarEstado('borrador')}>Cerrar inscripción</button>}
           {!['finalizado', 'cancelado'].includes(torneo.estado) && (

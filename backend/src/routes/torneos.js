@@ -6,6 +6,7 @@
  *   GET  /public/club/:complexId                   torneos de un club
  *   GET  /public/:torneoId                         detalle + cupos + franjas de juego
  *   GET  /public/:torneoId/fixture                 zonas, tablas, llave
+ *   GET  /public/:torneoId/grilla                  grilla de partidos (solo lectura)
  *   GET  /public/:torneoId/ranking                 posiciones por jugador
  *   GET  /public/:torneoId/mi-pareja?dni=          inscripción y partidos del jugador
  *   POST /public/:torneoId/inscripciones           inscripción de una pareja
@@ -65,6 +66,7 @@ router.post('/public/pagos/webhook',            pagos.webhook);
 router.post('/public/parejas/:parejaId/pagar',  pagos.iniciarPago);
 router.get ('/public/:torneoId',                pub.detalle);
 router.get ('/public/:torneoId/fixture',        pub.fixture);
+router.get ('/public/:torneoId/grilla',         pub.grilla);
 router.get ('/public/:torneoId/ranking',        pub.ranking);
 router.get ('/public/:torneoId/mi-pareja',      pub.miPareja);
 router.post('/public/:torneoId/inscripciones',  optionalUser, inscr.inscribirPublico);

@@ -207,3 +207,20 @@ requiere el permiso `tournament.play.manage` (si no, solo se guarda el resultado
 (`iniciado: null` si no hay próximo habilitado).
 
 Test: `npm run test:torneos:grilla:resultado`.
+
+## Página pública y compartir por WhatsApp
+
+- **Botón "Página pública"** (encabezado del torneo, visible también en la Grilla): menú con
+  *Ver página pública*, *Compartir por WhatsApp* (`https://wa.me/?text=…`, abre la app en el celular
+  y WhatsApp Web en escritorio) y *Copiar enlace*. Componente `frontend/src/components/torneos/PaginaPublicaMenu.jsx`.
+- **Enlace**: `https://<dominio>/torneos/:id` — la página pública que ya existía. Se arma con
+  `window.location.origin` (o `VITE_PUBLIC_URL` si se define). Sin tokens ni datos de sesión.
+- **Pestaña "Grilla"** en la página pública (`GrillaPublica.jsx`): solo lectura, refresco cada 30 s mientras se juega.
+- **Endpoint** `GET /api/torneos/public/:torneoId/grilla` (sin login) → `grillaService.grillaPublica`:
+  misma fuente que la administración, con **lista blanca** de campos (sin DNI, WhatsApp, e-mail,
+  usuarios, estados de turnos del complejo ni flags administrativos; solo horarios con partidos).
+- **Disponibilidad**: igual que el resto de la página pública — torneos de pádel que no están en
+  `borrador` (incluye finalizados y cancelados). Borrador / inexistente / id no numérico → 404.
+- **Escritura**: no hay ningún endpoint público de escritura nuevo; todas las rutas administrativas
+  siguen bajo `/club/:id/...` con autenticación y permisos (401 sin sesión).
+- Test: `npm run test:torneos:publico:grilla`.

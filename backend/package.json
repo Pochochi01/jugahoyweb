@@ -52,7 +52,8 @@
     "test:torneos:grilla": "node tests/torneos-grilla.e2e.js",
     "test:torneos:grilla:orden": "node tests/torneos-grilla-orden-zona.e2e.js",
     "test:torneos:grilla:slots": "node tests/torneos-grilla-slots.e2e.js",
-    "test:torneos:grilla:resultado": "node tests/torneos-grilla-resultado.e2e.js"
+    "test:torneos:grilla:resultado": "node tests/torneos-grilla-resultado.e2e.js",
+    "test:torneos:publico:grilla": "node tests/torneos-publico-grilla.e2e.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.24",
