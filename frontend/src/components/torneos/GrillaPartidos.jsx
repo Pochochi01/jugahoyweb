@@ -170,7 +170,7 @@ function SlotVacio({ celda, cancha, moviendo, elegido, onElegir }) {
 const posTxt = (p) => `${p.cancha} · Orden ${p.orden} · ${fechaCorta(p.fecha)} ${p.hora?.slice(0, 5)} hs`;
 const slotTxt = (c, canchas) => `${canchas.find(x => x.field_id === c.field_id)?.nombre || 'Cancha'} · ${fechaCorta(c.fecha)} ${c.hora} hs`;
 
-export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, todas = false }) {
+export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, todas = false, soloLectura = false }) {
   const [g, setG] = useState(null);
   const [sel, setSel] = useState(null);           // partido elegido con el 1º toque
   const [sel2, setSel2] = useState(null);         // 2º toque: queda a confirmar
@@ -250,7 +250,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
   };
   // EN CURSO → modal de resultado existente (ResultadoModal). Al guardar, el backend finaliza el partido y,
   // en la misma transacción, arranca el PRÓXIMO de esa cancha (avanzar_siguiente).
-  const abrirResultado = (p) => { if (!ocupado && p.estado === 'en_curso' && p.habilitado) { setSel(null); setSel2(null); setDestino(null); setCargando(p); } };
+  const abrirResultado = (p) => { if (!soloLectura && !ocupado && p.estado === 'en_curso' && p.habilitado) { setSel(null); setSel2(null); setDestino(null); setCargando(p); } };
   const guardarResultado = async (d) => {
     const p = cargando;
     const r = await svc.setResultado(torneo.id, p.id, { ...d, avanzar_siguiente: puedeJugar });   // si falla, el modal muestra el error y no cambia nada
@@ -411,7 +411,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
                       <button type="button" className="btn-outline text-xs min-h-[36px]" disabled={ocupado} onClick={() => siguiente({ field_id: c.field_id, cancha: c.nombre })}><SkipForward className="w-3.5 h-3.5" /> Iniciar siguiente</button>
                     )}
                   </div>
-                  {ec ? <Tarjeta p={ec} compacta onTocar={abrirResultado} /> : <div className="text-xs text-muted-foreground rounded-lg border border-dashed border-border px-2 py-3 text-center">{iniciado ? 'Cancha libre' : 'Sin iniciar'}</div>}
+                  {ec ? <Tarjeta p={ec} compacta onTocar={soloLectura ? undefined : abrirResultado} /> : <div className="text-xs text-muted-foreground rounded-lg border border-dashed border-border px-2 py-3 text-center">{iniciado ? 'Cancha libre' : 'Sin iniciar'}</div>}
                 </div>
               );
             })}
@@ -447,7 +447,7 @@ export default function GrillaPartidos({ svc, torneo, permisos = {}, onChange, t
           </h3>
           <div className="grid gap-2" style={columnas}>
             {o.celdas.map(c => (c.partido
-              ? <Tarjeta key={c.field_id} p={c.partido} seleccion={sel?.id === c.partido.id ? 1 : sel2?.id === c.partido.id ? 2 : 0} puedeMover={puedeMover} onTocar={tocar} />
+              ? <Tarjeta key={c.field_id} p={c.partido} seleccion={sel?.id === c.partido.id ? 1 : sel2?.id === c.partido.id ? 2 : 0} puedeMover={puedeMover} onTocar={soloLectura ? undefined : tocar} />
               : <SlotVacio key={c.field_id} celda={c} cancha={g.canchas.find(x => x.field_id === c.field_id)?.nombre} moviendo={puedeMover && sel && !sel2 ? sel : null}
                   elegido={destino?.field_id === c.field_id && destino?.hora === c.hora && destino?.fecha === c.fecha} onElegir={elegirSlot} />))}
           </div>

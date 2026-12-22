@@ -10,6 +10,7 @@ const { Op } = require('sequelize');
 const { Torneo, TorneoCancha, TorneoPartido, TorneoPareja, TorneoCategoria, TorneoLiga, Field, Profesor, sequelize } = require('../models');
 const rk = require('../services/torneos/rankingService');
 const permisos = require('../services/torneos/torneoPermisos');
+const propiedad = require('../services/torneos/torneoPropiedad');
 const { DEPORTES } = require('../models/Escuela');
 const svc = require('../services/torneos/torneoService');
 const fx  = require('../services/torneos/fixtureService');
@@ -192,8 +193,9 @@ async function list(req, res) {
     const enriquecidos = await conCategorias(torneos);
     res.json({
       habilitado: await clubTieneDeporte(req.clubId, 'padel'),
-      torneos: enriquecidos.map(t => ({
+      torneos: enriquecidos.map((t, i) => ({
         ...t,
+        ...propiedad.info(req, torneos[i]),   // creador, es_mio, puede_modificar (Mis torneos / Otros torneos)
         inscriptas: conteos.filter(c => c.torneo_id === t.id && ['pendiente', 'pagado'].includes(c.estado_pago)).reduce((a, c) => a + Number(c.n), 0),
         pagadas: conteos.filter(c => c.torneo_id === t.id && c.estado_pago === 'pagado').reduce((a, c) => a + Number(c.n), 0),
       })),
@@ -202,7 +204,7 @@ async function list(req, res) {
 }
 
 async function get(req, res) {
-  try { res.json(await conCategorias(req.torneo)); } catch (err) { send(res, err); }
+  try { res.json({ ...(await conCategorias(req.torneo)), ...propiedad.info(req, req.torneo) }); } catch (err) { send(res, err); }
 }
 
 async function create(req, res) {
@@ -211,13 +213,13 @@ async function create(req, res) {
     const data = { ...validarTorneo(req.body), deporte: 'padel' };
     const { liga, categorias } = await validarLigaYCategorias(req.clubId, req.body);
     const torneo = await sequelize.transaction(async (t) => {
-      const nuevo = await Torneo.create({ ...data, categoria: Math.max(...categorias), liga_id: liga.id, id_tenant: req.clubId, estado: 'borrador' }, { transaction: t });
+      const nuevo = await Torneo.create({ ...data, categoria: Math.max(...categorias), liga_id: liga.id, id_tenant: req.clubId, estado: 'borrador', ...propiedad.creadorNuevo(req) }, { transaction: t });
       await guardarDivisiones(nuevo, categorias, dv.generosDe(nuevo), t);
       await guardarNombres(nuevo, validarNombres(req.body, categorias), t);
       return nuevo;
     });
-    console.log(`[torneos] torneo ${torneo.id} creado · liga "${liga.nombre}" · categorías ${categorias.map(rk.nombreCat).join(', ')} · géneros ${dv.generosDe(torneo).join(', ')}`);
-    res.status(201).json(await conCategorias(torneo));
+    console.log(`[torneos] torneo ${torneo.id} creado por ${torneo.creado_por_tipo} ${torneo.creado_por_id} (${torneo.creado_por_nombre}) · liga "${liga.nombre}" · categorías ${categorias.map(rk.nombreCat).join(', ')} · géneros ${dv.generosDe(torneo).join(', ')}`);
+    res.status(201).json({ ...(await conCategorias(torneo)), ...propiedad.info(req, torneo) });
   } catch (err) { send(res, err); }
 }
 
@@ -478,6 +480,29 @@ async function historialZonas(req, res) {
 }
 
 /** Quién modifica (para la auditoría). */
+// ── Propiedad del torneo ──────────────────────────────────────
+/** POST /torneos/:torneoId/reabrir — el creador reabre un torneo FINALIZADO para corregir (acción explícita). */
+async function reabrir(req, res) {
+  try {
+    const t = req.torneo;
+    if (t.estado !== 'finalizado') return res.status(409).json({ message: 'Solo se reabre un torneo finalizado.' });
+    // Vuelve a "llaves": los resultados, cuadros e inscripciones quedan intactos. Al volver a cargar el resultado
+    // de una final (o cualquier sincronización de estado) el torneo se finaliza solo otra vez.
+    await t.update({ estado: 'llaves' });
+    const a = propiedad.actorDe(req);
+    console.log(`[torneos][estado] torneo ${t.id} REABIERTO por ${a?.tipo} ${a?.id} (${a?.nombre})`);
+    res.json({ ...(await conCategorias(t)), ...propiedad.info(req, t) });
+  } catch (err) { send(res, err); }
+}
+/** PUT /torneos/:torneoId/creador { tipo, id } — asigna el creador a un torneo que no lo tiene (explícito). */
+async function asignarCreador(req, res) {
+  try { res.json(await propiedad.asignarCreador(req, req.torneo, req.body || {})); } catch (err) { send(res, err); }
+}
+/** GET /torneos/:torneoId/creador/candidatos — personal del complejo elegible como creador. */
+async function candidatosCreador(req, res) {
+  try { res.json(await propiedad.candidatos(req.torneo)); } catch (err) { send(res, err); }
+}
+
 const autor = (req) => (req.user ? { id: req.user.id, nombre: `${req.user.nombre || ''} ${req.user.apellido || ''}`.trim() || req.user.email } : {});
 
 /** PUT /torneos/:torneoId/jugadores/:jugadorId/puntaje  { puntaje: number|null, motivo? } — solo admin del club. */
@@ -531,5 +556,5 @@ module.exports = {
   list, get, create, update, remove, cambiarEstado, subirImagen,
   getCanchas, setCanchas, getSlots,
   generarZonas, borrarLlave, generarLlave, fixture, ranking, reprogramar, desempateZona,
-  grilla, grillaIntercambiar, grillaMover, grillaOptimizar, intercambiarParejasZona, trasladarParejaZona, iniciarTorneo, iniciarSiguiente,
+  grilla, grillaIntercambiar, grillaMover, grillaOptimizar, intercambiarParejasZona, trasladarParejaZona, reabrir, asignarCreador, candidatosCreador, iniciarTorneo, iniciarSiguiente,
 };

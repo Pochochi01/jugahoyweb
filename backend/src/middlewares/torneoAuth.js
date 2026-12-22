@@ -11,11 +11,13 @@
  * En ambos casos queda:
  *   req.clubId       → complejo (tenant) sobre el que se opera
  *   req.organizador  → instancia de TorneoOrganizador (solo organizadores)
- *   req.torneo       → cargado por loadTorneo, SIEMPRE filtrado por id_tenant
+ *   req.torneo       → cargado por loadTorneo, SIEMPRE filtrado por id_tenant; en escrituras exige ser
+ *                      el CREADOR (torneoPropiedad) y que el torneo no esté finalizado
  */
 const jwt = require('jsonwebtoken');
 const { User, Torneo, TorneoOrganizador } = require('../models');
 const { requireComplexAccess, requirePermission } = require('./roles');
+const propiedad = require('../services/torneos/torneoPropiedad');
 
 const ORG_TOKEN_TTL = '12h';
 
@@ -75,6 +77,8 @@ async function loadTorneo(req, res, next) {
     const torneo = await Torneo.findOne({ where: { id: req.params.torneoId, id_tenant: req.clubId, deporte: 'padel' } });
     if (!torneo) return res.status(404).json({ message: 'Torneo no encontrado' });
     req.torneo = torneo;
+    // Escrituras (POST / PUT / PATCH / DELETE): solo el creador (o el Admin General) y nunca con el torneo finalizado
+    try { propiedad.exigirModificacion(req, torneo); } catch (e) { return res.status(e.status).json({ message: e.message, codigo: e.codigo }); }
     next();
   } catch (err) { next(err); }
 }

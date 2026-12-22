@@ -111,7 +111,7 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     const h = await m.TorneoZonaHistorial.findOne({ where: { torneo_id: t.id, metodo: 'traslado_pareja' } });
     ok(h && h.reparto.partidos_reemplazados.length === 9, 'auditoría: el historial guarda los 9 partidos reemplazados con sus horarios');
     const orphans = await m.TimeSlot.count({ where: { torneo_partido_id: (await m.TorneoPartido.findAll({ where: { torneo_id: t.id }, attributes: ['id'], raw: true })).map(p => p.id).concat([-1]) } });
-    ok(orphans > 0 && (await m.sequelize.query('SELECT COUNT(*) c FROM time_slots ts LEFT JOIN torneo_partidos p ON p.id = ts.torneo_partido_id WHERE ts.torneo_partido_id IS NOT NULL AND p.id IS NULL', { type: 'SELECT' }))[0].c == 0, 'sin registros huérfanos en la agenda de canchas');
+    ok(orphans === 0 && (await m.sequelize.query('SELECT COUNT(*) c FROM time_slots ts LEFT JOIN torneo_partidos p ON p.id = ts.torneo_partido_id WHERE ts.torneo_partido_id IS NOT NULL AND p.id IS NULL', { type: 'SELECT' }))[0].c == 0, 'agenda: el torneo no ocupa turnos de reservas y no quedan registros huérfanos');
 
     // Zona de 3 → zona de 4: la modalidad admite zonas de 3, 4 y 5 → 4 / 3 ok... pero la de 3 no puede bajar a 2
     const chicaAhora = A;   // 3 parejas

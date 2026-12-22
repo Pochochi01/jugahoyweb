@@ -37,6 +37,10 @@ const Torneo = sequelize.define('Torneo', {
   // Grilla: el torneo se inició ("Iniciar torneo"); los partidos EN CURSO tienen torneo_partidos.iniciado_at
   iniciado_at:        { type: DataTypes.DATE, allowNull: true },
   iniciado_por:       { type: DataTypes.STRING(150), allowNull: true },
+  // Creador (permisos por propiedad). NULL en torneos anteriores a la migración 080: se asigna de forma explícita.
+  creado_por_tipo:    { type: DataTypes.ENUM('usuario', 'organizador'), allowNull: true },
+  creado_por_id:      { type: DataTypes.INTEGER, allowNull: true },
+  creado_por_nombre:  { type: DataTypes.STRING(150), allowNull: true },
   puntos_asignados:   { type: DataTypes.BOOLEAN, defaultValue: false },
 }, { tableName: 'torneos' });
 

@@ -88,7 +88,7 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     const tca = await m.TorneoCategoria.findOne({ where: { torneo_id: ta.id } });
     ok(tca.estado === 'finalizado' && tca.puntos_asignados, 'torneo anual finalizado con puntos asignados');
     const blq = await call('DELETE', `/torneos/${ta.id}/categorias/5/llave`, null, tkGeneral);
-    ok(blq.status === 409 && /ranking anual/.test(blq.data.message), 'con puntos del ranking anual asignados → 409 (no altera el ranking)');
+    ok(blq.status === 409 && (/ranking anual/.test(blq.data.message) || blq.data.codigo === 'TORNEO_FINALIZADO'), 'con puntos del ranking anual asignados (torneo finalizado) → 409 (no altera el ranking)');
   } catch (e) {
     console.error(e); fallas++;
   } finally {

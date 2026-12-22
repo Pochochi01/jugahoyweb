@@ -172,6 +172,7 @@
   .badge-yellow { @apply badge bg-warning/15 text-warning; }
   .badge-blue   { @apply badge bg-info/15 text-info; }
   .badge-neutral{ @apply badge bg-muted text-muted-foreground; }
+  .badge-finalizado { @apply badge bg-foreground text-background font-bold tracking-wide; }
 
   /* ── control segmentado (vistas, filtros) ── */
   .segmented     { @apply inline-flex items-center gap-1 rounded-xl bg-muted p-1; }

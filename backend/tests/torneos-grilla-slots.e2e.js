@@ -105,7 +105,7 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
       const fila = await m.TorneoPartido.findByPk(movido.p.id);
       ok(fila.pareja1_id && fila.zona_id && String(fila.hora).slice(0, 5) === movido.a.hora, 'MOVER: persistido; parejas y zona intactas');
       const agenda = await m.TimeSlot.findAll({ where: { torneo_partido_id: movido.p.id }, raw: true });
-      ok(agenda.length === 1 && agenda[0].hora.slice(0, 5) === movido.a.hora && agenda[0].field_id === movido.a.field_id, 'MOVER: la agenda general liberó el turno viejo y ocupa el nuevo');
+      ok(agenda.length === 0, 'MOVER: torneos independientes, el partido no ocupa la agenda de reservas (ni el turno viejo ni el nuevo)');
       const g3 = await grilla();
       ok(celdas(g3).find(c => c.field_id === movido.a.field_id && c.hora === movido.a.hora).partido?.id === movido.p.id, 'MOVER: se mantiene al recargar');
       // Concurrencia: la misma operación con la posición vieja

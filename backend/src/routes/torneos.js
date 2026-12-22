@@ -135,6 +135,10 @@ club.get ('/torneos/:torneoId',               loadTorneo, torneos.get);
 club.put ('/torneos/:torneoId',               loadTorneo, deporteFijoPadel, torneos.update);
 club.delete('/torneos/:torneoId',             requireClubAdmin, loadTorneo, torneos.remove);
 club.put ('/torneos/:torneoId/estado',        loadTorneo, torneos.cambiarEstado);
+// Propiedad: solo el creador modifica (loadTorneo lo exige en toda escritura); reabrir un finalizado y asignar creador
+club.post('/torneos/:torneoId/reabrir',               loadTorneo, torneos.reabrir);
+club.get ('/torneos/:torneoId/creador/candidatos',    loadTorneo, torneos.candidatosCreador);
+club.put ('/torneos/:torneoId/creador',               loadTorneo, torneos.asignarCreador);
 // WhatsApp propio del torneo (QR Baileys) → mensajes a los inscriptos
 club.use ('/torneos/:torneoId/whatsapp',      loadTorneo, cargarEntidad('torneo', req => req.torneo.id), rutasTelefono());
 club.post('/torneos/:torneoId/imagen',        loadTorneo, upload.single('imagen'), torneos.subirImagen);

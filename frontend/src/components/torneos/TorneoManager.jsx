@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, Fragment } from 'react';
+import { useState, useEffect, useCallback, Fragment, createContext, useContext } from 'react';
 import PaginaPublicaMenu from './PaginaPublicaMenu';
 import {
   ArrowLeft, Settings, MapPin, Users, CalendarDays, GitBranch, BarChart2, MessageCircle,
@@ -27,6 +27,12 @@ import {
   catNombre, catNombreTorneo, catsTexto, generosTexto, divisionesTexto, claveDivision, divNombre, GENEROS as GEN_LABEL,
 } from '../../utils/torneos';
 
+/**
+ * Solo lectura: el usuario NO es el creador del torneo (o el torneo está finalizado). Puede navegar y consultar
+ * todo, pero no ve acciones de modificación. El backend lo exige igual (torneoPropiedad → 403 / 409).
+ */
+const SoloLectura = createContext(false);
+const SECCIONES_EDICION = ['datos', 'canchas', 'comunicacion', 'whatsapp'];   // solo tienen sentido para editar
 const SECCIONES = [
   { key: 'datos',         label: 'Datos',          icon: Settings },
   { key: 'canchas',       label: 'Canchas',        icon: MapPin },
@@ -77,7 +83,17 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
 
   if (!torneo) return error ? <Aviso>{error}</Aviso> : <Loader />;
   const est = ESTADO_TORNEO[torneo.estado];
-  const porCategoria = ['inscripciones', 'fixture', 'llave', 'posiciones'].includes(seccion);
+  const soloLectura = torneo.puede_modificar === false;
+  const ajeno = torneo.creador && !torneo.es_mio && torneo.puede_modificar === false;
+  const secciones = soloLectura ? SECCIONES.filter(x => !SECCIONES_EDICION.includes(x.key)) : SECCIONES;
+  const seccionVista = secciones.some(x => x.key === seccion) ? seccion : 'grilla';
+  // Sin permiso de modificación: todos los permisos granulares apagados (reprogramar, plantel, iniciar partidos)
+  const permisosEf = soloLectura ? Object.fromEntries(Object.keys(permisos).concat(['tournament.match.reschedule', 'tournament.team.edit_players', 'tournament.play.manage']).map(k => [k, false])) : permisos;
+  const reabrir = async () => {
+    if (!confirm('¿Reabrir el torneo? Vuelve a quedar editable para corregir resultados. Se finaliza solo de nuevo al cargar la final.')) return;
+    try { setTorneo(await svc.reabrir(torneo.id)); } catch (e) { alert(errMsg(e)); }
+  };
+  const porCategoria = ['inscripciones', 'fixture', 'llave', 'posiciones'].includes(seccionVista);
 
   const cambiarEstado = async (estado, confirmMsg) => {
     if (confirmMsg && !confirm(confirmMsg)) return;
@@ -99,30 +115,43 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
             {torneo.liga && <span className="badge-neutral">{torneo.liga.nombre}</span>}
             <span>{divisionesTexto(torneo)}</span>
             <span>{fechaCorta(torneo.fecha_inicio)} → {fechaCorta(torneo.fecha_fin)}</span>
+            <span className="text-xs">Creador: {torneo.creador ? <strong>{torneo.es_mio ? 'vos' : torneo.creador.nombre}</strong> : <em>sin asignar</em>}</span>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <PaginaPublicaMenu torneo={torneo} />
-          {torneo.estado === 'borrador' && <button className="btn-primary text-sm" onClick={() => cambiarEstado('inscripcion')}>Abrir inscripción</button>}
-          {torneo.estado === 'inscripcion' && <button className="btn-outline text-sm" onClick={() => cambiarEstado('borrador')}>Cerrar inscripción</button>}
-          {!['finalizado', 'cancelado'].includes(torneo.estado) && (
+          {torneo.puede_reabrir && <button className="btn-outline text-sm" onClick={reabrir}>Reabrir torneo</button>}
+          {torneo.puede_asignar_creador && <AsignarCreador svc={svc} torneo={torneo} onHecho={recargar} />}
+          {!soloLectura && torneo.estado === 'borrador' && <button className="btn-primary text-sm" onClick={() => cambiarEstado('inscripcion')}>Abrir inscripción</button>}
+          {!soloLectura && torneo.estado === 'inscripcion' && <button className="btn-outline text-sm" onClick={() => cambiarEstado('borrador')}>Cerrar inscripción</button>}
+          {!soloLectura && !['finalizado', 'cancelado'].includes(torneo.estado) && (
             <button className="text-sm text-red-400 px-3 hover:underline" onClick={() => cambiarEstado('cancelado', '¿Cancelar el torneo?')}>Cancelar torneo</button>
           )}
         </div>
       </div>
 
+      {soloLectura && (
+        <div className="rounded-xl border border-border bg-muted/50 px-3 py-2 text-sm" role="status">
+          {torneo.estado === 'finalizado'
+            ? <><strong>Torneo FINALIZADO.</strong> Resultados, partidos, cuadros y posiciones quedan para consulta.{torneo.puede_reabrir ? ' Para corregir algo, usá "Reabrir torneo".' : ''}</>
+            : ajeno
+              ? <><strong>Solo lectura.</strong> Este torneo lo creó {torneo.creador.nombre}: podés consultar todo, pero solo su creador puede modificarlo.</>
+              : <><strong>Solo lectura.</strong> Este torneo no tiene creador asignado: solo el administrador del complejo puede modificarlo.</>}
+        </div>
+      )}
+
       <div className="flex gap-1 overflow-x-auto border-b border-border">
-        {SECCIONES.map(({ key, label, icon: Icon }) => (
+        {secciones.map(({ key, label, icon: Icon }) => (
           <button key={key} onClick={() => setSeccion(key)}
             className={`flex items-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px transition-colors
-              ${seccion === key ? 'border-primary text-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+              ${seccionVista === key ? 'border-primary text-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
             <Icon className="w-4 h-4" /> {label}
           </button>
         ))}
       </div>
 
       {fmtP.esRelampago(torneo) && ['fixture', 'llave', 'posiciones'].includes(seccion) && <ResumenRelampago torneo={torneo} />}
-      {ocultas.length > 0 && (porCategoria || seccion === 'grilla') && (
+      {ocultas.length > 0 && (porCategoria || seccionVista === 'grilla') && (
         <label className="flex items-start gap-2 text-sm text-muted-foreground cursor-pointer min-h-[40px]">
           <input type="checkbox" className="mt-1 w-4 h-4 shrink-0" checked={verOcultas} onChange={e => setVerOcultas(e.target.checked)} />
           <span>Mostrar categorías con menos de 3 inscripciones <span className="text-xs">({ocultas.length} oculta{ocultas.length > 1 ? 's' : ''} con las inscripciones cerradas: {ocultas.map(c => `${c.nombre} · ${c.inscriptas}`).join(', ')})</span></span>
@@ -131,20 +160,57 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
       {porCategoria && <CategoriaTabs categorias={torneo.categorias} value={categoria} onChange={setCategoria} />}
       {porCategoria && !torneo.categorias.length && <Aviso>Todas las categorías tienen menos de 3 inscripciones: activá "Mostrar categorías con menos de 3 inscripciones" para verlas.</Aviso>}
 
-      {seccion === 'datos'         && <DatosSeccion svc={svc} torneo={completo} onSaved={setTorneo} />}
-      {seccion === 'canchas'       && <CanchasSeccion svc={svc} torneo={completo} />}
-      {seccion === 'inscripciones' && <InscripcionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} permisos={permisos} />}
-      {seccion === 'fixture'       && categoria && <PartidosSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisos} />}
-      {seccion === 'grilla'        && <GrillaPartidos key={String(verOcultas)} svc={svc} torneo={torneo} permisos={permisos} onChange={recargar} todas={verOcultas} />}
-      {seccion === 'llave'         && categoria && <LlaveSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisos} />}
-      {seccion === 'posiciones'    && categoria && <PosicionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} admin={admin} />}
-      {seccion === 'comunicacion'  && <ComunicacionSeccion svc={svc} torneo={torneo} />}
-      {seccion === 'whatsapp'      && <TelefonoEntidad svc={svc.telefono(torneo.id)} quienes="inscriptos" />}
+      <SoloLectura.Provider value={soloLectura}>
+      {seccionVista === 'datos'         && <DatosSeccion svc={svc} torneo={completo} onSaved={setTorneo} />}
+      {seccionVista === 'canchas'       && <CanchasSeccion svc={svc} torneo={completo} />}
+      {seccionVista === 'inscripciones' && <InscripcionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} permisos={permisosEf} />}
+      {seccionVista === 'fixture'       && categoria && <PartidosSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisosEf} />}
+      {seccionVista === 'grilla'        && <GrillaPartidos key={String(verOcultas)} svc={svc} torneo={torneo} permisos={permisosEf} soloLectura={soloLectura} onChange={recargar} todas={verOcultas} />}
+      {seccionVista === 'llave'         && categoria && <LlaveSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisosEf} />}
+      {seccionVista === 'posiciones'    && categoria && <PosicionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} admin={admin} />}
+      {seccionVista === 'comunicacion'  && <ComunicacionSeccion svc={svc} torneo={torneo} />}
+      {seccionVista === 'whatsapp'      && <TelefonoEntidad svc={svc.telefono(torneo.id)} quienes="inscriptos" />}
+      </SoloLectura.Provider>
     </div>
   );
 }
 
 // ── Datos + imagen del evento ─────────────────────────────────
+/**
+ * Torneos SIN creador (anteriores a la regla de propiedad): el dueño del complejo / Admin General elige
+ * explícitamente quién es el creador. Nunca se asigna solo.
+ */
+function AsignarCreador({ svc, torneo, onHecho }) {
+  const [abierto, setAbierto] = useState(false);
+  const [lista, setLista] = useState(null);
+  const [elegido, setElegido] = useState('');
+  const [error, setError] = useState('');
+  const abrir = async () => {
+    setAbierto(true); setError('');
+    try { setLista(await svc.candidatosCreador(torneo.id)); } catch (e) { setError(errMsg(e)); }
+  };
+  const guardar = async () => {
+    const [tipo, id] = elegido.split(':');
+    try { await svc.asignarCreador(torneo.id, { tipo, id: Number(id) }); setAbierto(false); onHecho?.(); } catch (e) { setError(errMsg(e)); }
+  };
+  if (!abierto) return <button className="btn-outline text-sm" onClick={abrir}>Asignar creador</button>;
+  return (
+    <div className="w-full sm:w-auto rounded-xl border border-border p-3 space-y-2 text-sm">
+      <div className="font-semibold">¿Quién creó este torneo?</div>
+      <p className="text-xs text-muted-foreground">Solo esa persona va a poder modificarlo. No se puede cambiar después (salvo el Administrador General).</p>
+      <select className="input w-full min-h-[44px] text-base sm:text-sm" value={elegido} onChange={e => setElegido(e.target.value)} disabled={!lista}>
+        <option value="">{lista ? 'Elegí una persona' : 'Cargando…'}</option>
+        {(lista || []).map(c => <option key={`${c.tipo}:${c.id}`} value={`${c.tipo}:${c.id}`}>{c.nombre} · {c.rol}</option>)}
+      </select>
+      {error && <p className="text-xs text-red-500" role="alert">{error}</p>}
+      <div className="flex gap-2 justify-end">
+        <button className="btn-ghost min-h-[40px]" onClick={() => setAbierto(false)}>Cancelar</button>
+        <button className="btn-primary min-h-[40px]" disabled={!elegido} onClick={guardar}>Asignar</button>
+      </div>
+    </div>
+  );
+}
+
 function DatosSeccion({ svc, torneo, onSaved }) {
   const [subiendo, setSubiendo] = useState(false);
   const subir = async (e) => {
@@ -235,6 +301,7 @@ function CanchasSeccion({ svc, torneo }) {
 
 // ── Inscripciones y pagos ─────────────────────────────────────
 function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
+  const soloLectura = useContext(SoloLectura);
   const [data, setData] = useState(null);
   const [plantel, setPlantel] = useState(null);   // pareja en edición
   const [filtro, setFiltro] = useState('');
@@ -282,7 +349,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
           <option value="">Todos los estados</option>
           {Object.entries(ESTADO_PAGO).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>
-        <button className="btn-primary text-sm ml-auto" disabled={cerrada && !alta} title={cerrada ? 'Las zonas ya fueron generadas. Las inscripciones se encuentran cerradas.' : undefined} onClick={() => setAlta(a => !a)}>{alta ? 'Cerrar' : '+ Inscribir pareja'}</button>
+        {!soloLectura && <button className="btn-primary text-sm ml-auto" disabled={cerrada && !alta} title={cerrada ? 'Las zonas ya fueron generadas. Las inscripciones se encuentran cerradas.' : undefined} onClick={() => setAlta(a => !a)}>{alta ? 'Cerrar' : '+ Inscribir pareja'}</button>}
       </div>
 
       {alta && (
@@ -344,12 +411,12 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className={ESTADO_PAGO[p.estado_pago].cls}>{ESTADO_PAGO[p.estado_pago].label}{p.metodo_pago ? ` · ${p.metodo_pago}` : ''}</span>
-              {p.estado_pago === 'pendiente' && <>
+              {!soloLectura && p.estado_pago === 'pendiente' && <>
                 <button className="btn-outline text-xs !px-2 !py-1" onClick={() => setPago(p, 'pagado', 'efectivo')}>Cobrar efectivo</button>
                 <button className="btn-outline text-xs !px-2 !py-1" onClick={() => setPago(p, 'pagado', 'transferencia')}>Transferencia</button>
                 <button className="text-xs text-red-400 hover:underline" onClick={() => setPago(p, 'cancelado')}>Cancelar</button>
               </>}
-              {p.estado_pago === 'pagado' && !p.zona && (
+              {!soloLectura && p.estado_pago === 'pagado' && !p.zona && (
                 <button className="text-xs text-red-400 hover:underline" onClick={() => setPago(p, 'reembolsado')}>Reembolsar</button>
               )}
               {['pendiente', 'pagado'].includes(p.estado_pago) && permisos['tournament.team.edit_players'] !== false && (
@@ -366,6 +433,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
 
 // ── Partidos: armado de zonas, programación y resultados ──────
 function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
+  const soloLectura = useContext(SoloLectura);
   const [fx, setFx] = useState(null);
   const [msg, setMsg] = useState({});
   const [reparto, setReparto] = useState(null);
@@ -432,12 +500,12 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   // Botones + formularios desplegables de cada partido
   const acciones = (p) => (
     <div className="flex gap-1 shrink-0 items-center">
-      {p.pareja1?.id && p.pareja2?.id && (
+      {!soloLectura && p.pareja1?.id && p.pareja2?.id && (
         <button className="btn-outline text-xs !px-2 !py-1" onClick={() => setEditando({ id: p.id, modo: 'resultado' })}>
           {p.resultado ? 'Corregir' : 'Resultado'}
         </button>
       )}
-      {p.resultado && p.ronda === 'zona' && estadoCat === 'zonas' && (
+      {!soloLectura && p.resultado && p.ronda === 'zona' && estadoCat === 'zonas' && (
         <button className="p-1.5 rounded hover:bg-red-500/10 text-red-400" title="Borrar resultado" onClick={() => borrarResultado(p)}><X className="w-4 h-4" /></button>
       )}
       {!p.resultado && !p.es_bye && permisos['tournament.match.reschedule'] !== false && (
@@ -456,7 +524,7 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
           onClose={() => setEditando(null)} onSave={(d) => guardarResultado(enCarga, d)} />
       )}
       {/* Intercambiar parejas entre zonas de esta división (antes de la llave) */}
-      {estadoCat === 'zonas' && fx.zonas.length > 1 && !fx.llave.length && !['finalizado', 'cancelado'].includes(torneo.estado) && (
+      {!soloLectura && estadoCat === 'zonas' && fx.zonas.length > 1 && !fx.llave.length && !['finalizado', 'cancelado'].includes(torneo.estado) && (
         <div className="flex justify-end">
           <button type="button" className="btn-outline min-h-[44px]" onClick={() => setIntercambio(true)}><ArrowLeftRight className="w-4 h-4" /> Intercambiar parejas</button>
         </div>
@@ -467,7 +535,7 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
           onTrasladado={(r) => { setIntercambio(false); setMsg({ ok: `${r.pareja.nombre} fue trasladada correctamente desde la ${r.origen.nombre} hacia la ${r.destino.nombre}. ${r.origen.nombre}: ${r.origen.parejas_despues} parejas · ${r.destino.nombre}: ${r.destino.parejas_despues} parejas · ${r.partidos.length} partidos generados.${r.sin_programar ? ` ⚠️ ${r.sin_programar} partido(s) quedaron sin horario.` : ''}` }); onChange(); cargar(); }}
           onHecho={(r) => { setIntercambio(false); setMsg({ ok: `Intercambio realizado: ${r.a.nombre} pasó a ${r.a.a} y ${r.b.nombre} a ${r.b.a} (${r.partidos_actualizados} partidos actualizados, mismos horarios).${r.fuera_preferencia.length ? ` ⚠️ ${r.fuera_preferencia.length} partido(s) quedaron fuera del horario preferido de alguna pareja: revisalos.` : ''}` }); onChange(); cargar(); }} />
       )}
-      {['pendiente', 'zonas'].includes(estadoCat) && !['finalizado', 'cancelado'].includes(torneo.estado) && (
+      {!soloLectura && ['pendiente', 'zonas'].includes(estadoCat) && !['finalizado', 'cancelado'].includes(torneo.estado) && (
         <div className="card space-y-2">
           <div className="font-semibold text-sm flex items-center gap-2">
             {fx.zonas.length ? 'Rearmar zonas' : 'Armar zonas y fixture'}{(torneo.categorias || []).length > 1 && ` de ${divNombre(torneo, categoria)}`}
@@ -626,6 +694,7 @@ function PreviewZonas({ preview, torneo, onConfirmar, onRecalcular, onCancelar, 
 
 // ── Llave ─────────────────────────────────────────────────────
 function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
+  const soloLectura = useContext(SoloLectura);
   const { isGeneralAdmin } = useAuth();
   const [borrando, setBorrando] = useState(false);
   const [reprogramando, setReprogramando] = useState(null);   // partido de la llave en el modal
@@ -655,10 +724,10 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
 
   return (
     <div className="space-y-4">
-      {['pendiente', 'zonas'].includes(estadoCat) && (
+      {!soloLectura && ['pendiente', 'zonas'].includes(estadoCat) && (
         <InicioLlave svc={svc} torneo={torneo} tc={tc} prevista={fx.llave_prevista} onGuardado={(m) => { setMsg({ ok: m }); cargar(); }} onError={(m) => setMsg({ error: m })} />
       )}
-      {estadoCat === 'zonas' && (
+      {!soloLectura && estadoCat === 'zonas' && (
         <div className="card flex flex-wrap items-center gap-3">
           <p className="text-sm flex-1">
             {zonasCompletas ? 'Todas las zonas terminaron.' : 'La llave se arma sola al cargar el último resultado de zona.'} Clasifican {torneo.clasifican_por_zona} por zona;
@@ -765,7 +834,8 @@ function InicioLlave({ svc, torneo, tc, prevista, onGuardado, onError }) {
 }
 
 // ── Posiciones ────────────────────────────────────────────────
-function PosicionesSeccion({ svc, torneo, categoria, admin }) {
+function PosicionesSeccion({ svc, torneo, categoria, admin: adminProp }) {
+  const admin = adminProp && !useContext(SoloLectura);   // modificar puntaje: solo con permiso de modificación
   const [fx, setFx] = useState(null);
   const [ranking, setRanking] = useState(null);
   const [vista, setVista] = useState('zonas');

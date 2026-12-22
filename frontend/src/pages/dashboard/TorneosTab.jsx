@@ -47,6 +47,7 @@ export default function TorneosTab({ complexId }) {
 export function ListaTorneos({ svc, onOpen }) {
   const [data, setData] = useState(null);
   const [creando, setCreando] = useState(false);
+  const [filtro, setFiltro] = useState('todos');   // todos | mios | otros (todos ven todos; solo el creador modifica)
   const cargar = useCallback(() => svc.list().then(setData).catch(() => setData({ torneos: [], habilitado: false })), [svc]);
   useEffect(() => { cargar(); }, [cargar]);
   if (!data) return <div className="text-sm text-muted-foreground">Cargando…</div>;
@@ -65,8 +66,21 @@ export function ListaTorneos({ svc, onOpen }) {
         }} />
       )}
       {data.torneos.length === 0 && !creando && <div className="card text-sm text-muted-foreground text-center py-8">Todavía no hay torneos.</div>}
+      {data.torneos.length > 0 && (
+        <div role="tablist" aria-label="Filtrar torneos" className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1 w-full sm:w-fit">
+          {[['todos', 'Todos', data.torneos.length], ['mios', 'Mis torneos', data.torneos.filter(t => t.es_mio).length], ['otros', 'Otros torneos', data.torneos.filter(t => !t.es_mio).length]].map(([k, l, n]) => (
+            <button key={k} type="button" role="tab" aria-selected={filtro === k} onClick={() => setFiltro(k)}
+              className={`min-h-[40px] rounded-lg px-3 text-sm font-medium whitespace-nowrap ${filtro === k ? 'bg-card shadow text-foreground' : 'text-muted-foreground'}`}>
+              {l} <span className="text-xs opacity-70">({n})</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {data.torneos.length > 0 && !data.torneos.some(t => filtro === 'todos' || (filtro === 'mios' ? t.es_mio : !t.es_mio)) && (
+        <div className="card text-sm text-muted-foreground text-center py-8">{filtro === 'mios' ? 'Todavía no creaste torneos.' : 'No hay torneos de otros usuarios.'}</div>
+      )}
       <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
-        {data.torneos.map(t => (
+        {data.torneos.filter(t => filtro === 'todos' || (filtro === 'mios' ? t.es_mio : !t.es_mio)).map(t => (
           <button key={t.id} onClick={() => onOpen(t.id)} className="card text-left hover:border-primary/50 transition-colors space-y-1">
             <div className="flex items-start justify-between gap-2">
               <span className="font-semibold">{t.nombre}</span>
@@ -74,6 +88,10 @@ export function ListaTorneos({ svc, onOpen }) {
             </div>
             <div className="text-xs text-muted-foreground">{t.liga?.nombre && <span className="font-medium text-foreground">{t.liga.nombre} · </span>}{t.tipo === 'anual' ? 'Anual · ' : ''}{divisionesTexto(t)} · {fechaCorta(t.fecha_inicio)} → {fechaCorta(t.fecha_fin)}</div>
             <div className="text-xs">{t.inscriptas}/{t.cupo_parejas} parejas · {t.pagadas} pagadas</div>
+            <div className="text-xs flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">
+              <span className="text-muted-foreground">Creador: {t.creador ? <strong className="text-foreground">{t.es_mio ? 'vos' : t.creador.nombre}</strong> : <em>sin asignar</em>}</span>
+              {t.puede_modificar ? <span className="badge-blue">Podés editar</span> : <span className="badge-neutral">Solo lectura</span>}
+            </div>
           </button>
         ))}
       </div>

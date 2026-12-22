@@ -98,11 +98,35 @@ async function resolverCategoria(torneo, categoriaId, transaction) {
 }
 
 /** Estado global del torneo según sus categorías (no toca borrador/inscripción/cancelado salvo al empezar). */
+/**
+ * Estado del torneo a partir de sus divisiones. FINALIZADO automático solo si la estructura está COMPLETA:
+ *  - todas las divisiones que compiten terminaron (su final jugada → torneo_categorias.estado = 'finalizado';
+ *    vale para todos los formatos: zonas + llave, relámpago y Zona Única, que también termina con una final);
+ *  - una división que NUNCA puede jugar (inscripción cerrada, ninguna pareja activa y sin actividad) no bloquea
+ *    el cierre; tiene que haber al menos una finalizada. Las de 1-2 parejas SÍ bloquean: todavía se pueden jugar;
+ *  - no queda ningún partido jugable (con sus dos parejas) sin resultado en todo el torneo.
+ */
+async function torneoCompleto(torneo, cats, transaction) {
+  if (!cats.some(c => c.estado === 'finalizado')) return false;
+  const resto = cats.filter(c => c.estado !== 'finalizado');
+  if (resto.length) {
+    const vis = await require('./visibilidad').calcular(torneo, cats);   // "cerrada" se evalúa con TODAS las divisiones
+    const sinJuego = (c) => { const v = vis.get(`${c.torneo_id}|${dv.claveDe(c)}`); return Boolean(v?.cerrada && v.inscriptas === 0 && !v.actividad); };
+    if (!resto.every(sinJuego)) return false;
+  }
+  const pendientes = await TorneoPartido.count({
+    where: { torneo_id: torneo.id, es_bye: false, estado: { [Op.notIn]: ['jugado', 'walkover'] }, pareja1_id: { [Op.ne]: null }, pareja2_id: { [Op.ne]: null } },
+    transaction,
+  });
+  return pendientes === 0;
+}
+
 async function sincronizarEstado(torneo, transaction) {
   if (torneo.estado === 'cancelado') return;
-  const estados = (await categoriasDe(torneo, transaction)).map(c => c.estado);
+  const cats = await categoriasDe(torneo, transaction);
+  const estados = cats.map(c => c.estado);
   let estado = torneo.estado;
-  if (estados.length && estados.every(e => e === 'finalizado')) estado = 'finalizado';
+  if (estados.length && await torneoCompleto(torneo, cats, transaction)) estado = 'finalizado';
   else if (estados.includes('zonas')) estado = 'zonas';
   else if (estados.includes('llaves')) estado = 'llaves';
   else if (['zonas', 'llaves', 'finalizado'].includes(torneo.estado)) estado = 'inscripcion';
@@ -251,22 +275,26 @@ async function slotsDisponibles(torneo) {
 }
 
 /**
- * Ocupación de las canchas del torneo AJENA al torneo (reservas, clases, otros torneos), como
+ * TORNEOS INDEPENDIENTES: la programación de un torneo solo choca con SUS propios partidos (eso lo valida cada
+ * programador / mover / reprogramar con la ocupación propia) y con la ocupación FÍSICA real del complejo
+ * (reservas y clases). Los partidos de OTROS torneos ya no cuentan: varios torneos pueden usar las mismas
+ * canchas, días y franjas. Tampoco cuentan los turnos de agenda que hayan dejado torneos anteriores a este cambio.
+ *
+ * Ocupación de las canchas del torneo AJENA al torneo (reservas y clases), como
  * [{ field_id, fecha, hora_inicio, hora_fin }]. La usan slotsDisponibles() y la grilla (slots bloqueados).
  */
 async function ocupacionExterna(torneo, canchas) {
   const fieldIds = canchas.map(c => c.field_id);
   if (!fieldIds.length) return [];
 
-  // Turnos ocupados de la agenda (reservas, clases de profesores, otros torneos).
-  // Los del PROPIO torneo se ignoran: se reescriben al (re)programar.
-  const propios = (await TorneoPartido.findAll({ where: { torneo_id: torneo.id }, attributes: ['id'], raw: true })).map(p => p.id);
+  // Turnos ocupados de la agenda: reservas y clases de profesores. Los de partidos de torneo (de este o de
+  // otro torneo) no bloquean: cada torneo tiene su propia programación.
   const turnos = await TimeSlot.findAll({
     where: {
       field_id: fieldIds,
       fecha: { [Op.between]: [torneo.fecha_inicio, torneo.fecha_fin] },
       estado: 'ocupado',
-      ...(propios.length ? { [Op.or]: [{ torneo_partido_id: null }, { torneo_partido_id: { [Op.notIn]: propios } }] } : {}),
+      torneo_partido_id: null,
     },
     attributes: ['field_id', 'fecha', 'hora'],
     raw: true,
@@ -281,57 +309,23 @@ async function ocupacionExterna(torneo, canchas) {
     attributes: ['field_id', 'fecha', 'hora_inicio', 'hora_fin'],
     raw: true,
   });
-  // Partidos de OTROS torneos del club en las mismas canchas
-  const otros = await TorneoPartido.findAll({
-    where: { torneo_id: { [Op.ne]: torneo.id }, field_id: fieldIds, fecha: { [Op.between]: [torneo.fecha_inicio, torneo.fecha_fin] } },
-    include: [{ model: Torneo, as: 'torneo', attributes: ['duracion_partido'] }],
-  });
   const ocupados = [
     ...reservas,
     ...turnos.map(s => ({ field_id: s.field_id, fecha: s.fecha, hora_inicio: s.hora, hora_fin: fx.toHHMM(fx.toMin(s.hora) + 60) })),
-    ...otros.map(p => ({
-      field_id: p.field_id, fecha: p.fecha, hora_inicio: p.hora,
-      hora_fin: fx.toHHMM(fx.toMin(p.hora) + p.torneo.duracion_partido),
-    })),
   ];
   return ocupados;
 }
 
 /**
- * Sincroniza la agenda general (time_slots) con la programación del torneo:
- * borra los turnos del torneo y escribe uno 'ocupado' por cada hora que toca
- * cada partido programado, para que los jugadores no puedan reservar encima.
- *
- * Se reescribe el torneo COMPLETO (no partido por partido) porque la agenda es
- * horaria: dos partidos de 90 min seguidos (09:00 y 10:30) comparten la hora
- * 10:00 y una fila solo puede apuntar a un partido.
- *
- * @throws 409 si alguna hora ya la tomó una reserva / clase / otro torneo
+ * Agenda general (time_slots) y torneos: los partidos de torneo YA NO ocupan la agenda de reservas
+ * (torneos independientes: varios torneos pueden programar las mismas canchas y horarios, y la grilla de un
+ * torneo no crea reservas globales). Esta función solo LIBERA los turnos que un partido de este torneo haya
+ * dejado tomados antes de este cambio, para que no bloqueen reservas ni otros torneos. Se mantiene el nombre y
+ * las llamadas existentes (generar zonas, llave, reprogramar, cancelar…).
  */
 async function sincronizarAgenda(torneo, transaction) {
-  const partidos = await TorneoPartido.findAll({ where: { torneo_id: torneo.id }, transaction });
-  const ids = partidos.map(p => p.id);
+  const ids = (await TorneoPartido.findAll({ where: { torneo_id: torneo.id }, attributes: ['id'], transaction })).map(p => p.id);
   if (ids.length) await TimeSlot.destroy({ where: { torneo_partido_id: ids }, transaction });
-  if (torneo.estado === 'cancelado') return;
-
-  const escritas = new Set();
-  const campos = await Field.findAll({ where: { id: [...new Set(partidos.map(p => p.field_id).filter(Boolean))] }, attributes: ['id', 'nombre', 'identificador'], transaction });
-  for (const p of partidos) {
-    if (!p.field_id || !p.fecha || !p.hora || p.es_bye) continue;
-    const ini = fx.toMin(p.hora), fin = ini + torneo.duracion_partido;
-    for (let m = Math.floor(ini / 60) * 60; m < fin && m < 1440; m += 60) {
-      const hora = fx.toHHMM(m);
-      const k = `${p.field_id}|${p.fecha}|${hora}`;
-      if (escritas.has(k)) continue;
-      escritas.add(k);
-      const fila = await TimeSlot.findOne({ where: { field_id: p.field_id, fecha: p.fecha, hora }, lock: transaction.LOCK.UPDATE, transaction });
-      if (fila?.estado === 'ocupado') {
-        throw httpError(409, `${canchaLabel(campos.find(f => f.id === p.field_id))} el ${p.fecha} a las ${hora} ya está reservada: reprogramá ese partido o volvé a armar el fixture.`);
-      }
-      if (fila) await fila.update({ estado: 'ocupado', booking_id: null, horario_profesor_id: null, torneo_partido_id: p.id }, { transaction });
-      else await TimeSlot.create({ field_id: p.field_id, fecha: p.fecha, hora, estado: 'ocupado', torneo_partido_id: p.id }, { transaction });
-    }
-  }
 }
 
 /**

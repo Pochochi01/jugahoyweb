@@ -11,7 +11,7 @@ export const ESTADO_TORNEO = {
   inscripcion: { label: 'Inscripción abierta', cls: 'badge-green' },
   zonas:       { label: 'Fase de zonas',     cls: 'badge-blue' },
   llaves:      { label: 'Llaves',            cls: 'badge-blue' },
-  finalizado:  { label: 'Finalizado',        cls: 'badge-green' },
+  finalizado:  { label: 'FINALIZADO',        cls: 'badge-finalizado' },   // sólido: se distingue de los estados en curso
   cancelado:   { label: 'Cancelado',         cls: 'badge-red' },
 };
 

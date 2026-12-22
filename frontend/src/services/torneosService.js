@@ -74,6 +74,10 @@ export function torneosStaff(client, cid) {
     update:        (tid, d)    => client.put(t(tid), d),
     remove:        (tid)       => client.delete(t(tid)),
     setEstado:     (tid, estado) => client.put(`${t(tid)}/estado`, { estado }),
+    // Propiedad: solo el creador modifica (backend). Reabrir un finalizado y asignar creador a torneos sin dueño
+    reabrir:            (tid)       => client.post(`${t(tid)}/reabrir`),
+    candidatosCreador:  (tid)       => client.get(`${t(tid)}/creador/candidatos`),
+    asignarCreador:     (tid, d)    => client.put(`${t(tid)}/creador`, d),   // { tipo: 'usuario' | 'organizador', id }
     subirImagen:   (tid, file) => {
       const fd = new FormData(); fd.append('imagen', file);
       return client.post(`${t(tid)}/imagen`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });

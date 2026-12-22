@@ -102,7 +102,7 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     g = await grilla(t);   // "recargar la página"
     ok(todos(g).find(p => p.id === A.id).field_id === B.field_id && todos(g).find(p => p.id === B.id).field_id === A.field_id, 'recargando, el nuevo orden se mantiene (persistido)');
     ok((await m.TorneoReprogramacion.count({ where: { partido_id: [A.id, B.id], motivo: { [require('sequelize').Op.like]: 'Intercambio en la grilla%' } } })) === 2, 'auditoría: queda registrado como reprogramación (usuario y motivo)');
-    ok((await m.TimeSlot.count({ where: { torneo_partido_id: A.id, field_id: B.field_id } })) >= 1, 'la agenda del club refleja la nueva cancha');
+    ok((await m.TimeSlot.count({ where: { torneo_partido_id: [A.id, B.id] } })) === 0, 'torneos independientes: los partidos no ocupan la agenda de reservas del club');
     const cuenta = new Map();
     for (const p of todos(g)) cuenta.set(`${p.field_id}|${p.fecha}|${p.hora}`, (cuenta.get(`${p.field_id}|${p.fecha}|${p.hora}`) || 0) + 1);
     ok([...cuenta.values()].every(v => v === 1), 'sin posiciones duplicadas');

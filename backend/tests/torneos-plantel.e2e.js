@@ -63,19 +63,23 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     const notifs = await m.TorneoNotificacion.findAll({ where: { partido_id: p1.id } });
     ok(notifs.length === 2 && notifs.every(n => n.estado === 'pendiente' && n.tipo === 'reprogramacion'), 'notificaciones preparadas (pendientes) para las 2 parejas');
     const slot = await m.TimeSlot.findOne({ where: { field_id: libre, fecha: '2026-12-16', hora: '12:00' } });
-    ok(slot?.torneo_partido_id === p1.id, 'agenda general bloqueada en el nuevo horario');
+    ok(!slot?.torneo_partido_id, 'torneos independientes: el partido no ocupa la agenda de reservas del club');
     // Desprogramar
     const r2 = await call('PUT', ruta(p1), { estado: 'pendiente', motivo: 'Se define luego' });
     ok(r2.status === 200 && r2.data.partido.estado === 'pendiente' && !r2.data.partido.fecha, 'estado de programación: queda "sin programar"');
     ok(!(await m.TimeSlot.findOne({ where: { field_id: libre, fecha: '2026-12-16', hora: '12:00' } }))?.torneo_partido_id, 'al desprogramar se libera la agenda');
     await call('PUT', ruta(p1), { field_id: libre, fecha: '2026-12-16', hora: '11:00' });
 
-    // Permisos granulares (colaborador sin change_court)
+    // Permisos granulares (colaborador sin change_court). Solo el CREADOR modifica: para probar los permisos
+    // granulares del colaborador, el torneo pasa a ser suyo (los del admin ya se probaron arriba).
+    await m.Torneo.update({ creado_por_tipo: 'usuario', creado_por_id: colabU.id, creado_por_nombre: 'Colaborador' }, { where: { id: t.id } });
+    ok((await call('PUT', ruta(p1), { field_id: libre, fecha: '2026-12-16', hora: '09:00' })).status === 403, 'propiedad: el admin ya no modifica un torneo creado por otro (403)');
     ok((await call('PUT', ruta(p1), { field_id: libre, fecha: '2026-12-16', hora: '10:00' }, colabU)).status === 200, 'colaborador: puede cambiar el horario');
     const sinCancha = await call('PUT', ruta(p1), { field_id: libre === c1.id ? c2.id : c1.id, fecha: '2026-12-16', hora: '10:00' }, colabU);
     ok(sinCancha.status === 403 && /cancha/.test(sinCancha.data.message), 'colaborador sin "cambiar cancha" → 403');
     const perms = (await call('GET', '/torneos-permisos', null, colabU)).data;
     ok(perms.permisos['tournament.match.reschedule'] === true && perms.permisos['tournament.match.change_court'] === false, 'GET /torneos-permisos refleja los permisos granulares');
+    await m.Torneo.update({ creado_por_tipo: 'usuario', creado_por_id: admin.id, creado_por_nombre: 'Admin Plantel' }, { where: { id: t.id } });   // vuelve a ser del admin
 
     // Partido jugado: no se reprograma
     await call('PUT', `/torneos/${t.id}/partidos/${p2.id}/resultado`, { sets: [[6, 2], [6, 2]] });
