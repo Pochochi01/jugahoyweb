@@ -43,7 +43,7 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
 
     ok((await call('GET', '/bracket-templates', null, admin)).status === 403, 'administrador del club → 403');
     const cat = await call('GET', '/bracket-templates');
-    ok(cat.status === 200 && cat.data.internas.length === 9 && cat.data.internas[0].rondas[0].partidos[0].cruce === '1° Zona A vs 2° Zona B', 'catálogo: 9 formatos oficiales con sus cruces');
+    ok(cat.status === 200 && cat.data.internas.length === 10 && cat.data.internas[0].rondas[0].partidos[0].cruce === '1° Zona A vs 2° Zona B', 'catálogo: 10 formatos internos (9 oficiales + 2 zonas × 3) con sus cruces');
     const pr = await call('POST', '/bracket-templates/probar', invalida);
     ok(pr.status === 200 && !pr.data.valida && pr.data.errores.some(e => /misma zona/.test(e)), 'probar: detecta cruce de la misma zona');
     const mal = await call('POST', '/bracket-templates', invalida);

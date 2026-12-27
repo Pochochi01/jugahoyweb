@@ -10,8 +10,8 @@ test('todas las reglas internas son válidas', () => {
   for (const [key, r] of Object.entries(BRACKET_RULES)) assert.deepEqual(validarRegla(r), [], key);
 });
 
-test('cada regla declara mínimo, máximo, zonas, clasificados y rondas', () => {
-  for (const [key, r] of Object.entries(BRACKET_RULES)) {
+test('cada regla del reglamento (pairs_*) declara mínimo, máximo, zonas, clasificados y rondas', () => {
+  for (const [key, r] of Object.entries(BRACKET_RULES).filter(([k]) => k.startsWith('pairs_'))) {
     assert.ok(r.min <= r.max && r.zonas >= 2 && r.clasifican === 2, key);
     assert.equal(key, `pairs_${r.min}_${r.max}`);
     assert.equal(Math.floor(r.min / 3), r.zonas, `${key}: zonas de 3`);
@@ -20,7 +20,15 @@ test('cada regla declara mínimo, máximo, zonas, clasificados y rondas', () => 
 });
 
 test('reglas implementadas: 6 a 32 parejas', () => {
-  assert.deepEqual(Object.keys(BRACKET_RULES).sort(), ['pairs_12_14', 'pairs_15_17', 'pairs_18_20', 'pairs_21_23', 'pairs_24_26', 'pairs_27_29', 'pairs_30_32', 'pairs_6_8', 'pairs_9_11']);
+  assert.deepEqual(Object.keys(BRACKET_RULES).sort(), ['pairs_12_14', 'pairs_15_17', 'pairs_18_20', 'pairs_21_23', 'pairs_24_26', 'pairs_27_29', 'pairs_30_32', 'pairs_6_8', 'pairs_9_11', 'zonas2_clasifican3']);
+});
+
+test('2 zonas · clasifican 3: 1° directo a semis, ronda previa cruzada 2°-3°', () => {
+  const r = BRACKET_RULES.zonas2_clasifican3;
+  assert.equal(r.zonas, 2); assert.equal(r.clasifican, 3);
+  assert.deepEqual(r.rondas.cuartos.map(p => [p.local, p.visitante]), [['2A', '3B'], ['2B', '3A']]);
+  assert.deepEqual(r.rondas.semifinal.map(p => [p.local, p.visitante]), [['1A', 'W:cuartos-2'], ['1B', 'W:cuartos-1']]);
+  assert.equal(nombreRonda(r, 'cuartos'), 'Ronda previa');
 });
 
 test('nombre de ronda: etiqueta de la regla o nombre estándar', () => {
