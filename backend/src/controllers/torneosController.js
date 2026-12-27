@@ -297,8 +297,8 @@ async function update(req, res) {
       // Segunda ronda de zonas de 4: se aplica a las zonas generadas donde todavía es seguro (sin resultados)
       if (data.zona4_segunda_ronda && data.zona4_segunda_ronda !== segundaAntes) {
         const r = await enfr.aplicarSegundaRonda(t, data.zona4_segunda_ronda, tx);
-        if (r.actualizadas.length || r.conservadas.length) {
-          aviso = [aviso, r.actualizadas.length && `Segunda ronda actualizada en ${r.actualizadas.join(', ')}.`, r.conservadas.length && `${r.conservadas.join(', ')} ya tienen resultados o partidos iniciados: conservan su cruce.`].filter(Boolean).join(' ');
+        if (r.actualizadas.length || r.conservadas.length || r.personalizadas?.length) {
+          aviso = [aviso, r.actualizadas.length && `Segunda ronda actualizada en ${r.actualizadas.join(', ')}.`, r.conservadas.length && `${r.conservadas.join(', ')} ya tienen resultados o partidos iniciados: conservan su cruce.`, r.personalizadas?.length && `${r.personalizadas.join(', ')} tienen cruces personalizados: no se modifican.`].filter(Boolean).join(' ');
         }
         console.log(`[torneos] torneo ${t.id} · segunda ronda zonas de 4: ${segundaAntes} → ${data.zona4_segunda_ronda} · actualizadas ${r.actualizadas.join(',') || '—'} · conservadas ${r.conservadas.join(',') || '—'}`);
       }

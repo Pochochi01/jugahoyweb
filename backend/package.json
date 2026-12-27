@@ -62,6 +62,7 @@
     "test:torneos:organizador-complejo": "node tests/torneos-organizador-complejo.e2e.js",
     "test:torneos:clasificacion": "node tests/torneos-clasificacion.e2e.js",
     "test:torneos:zona4-duracion": "node tests/torneos-zona4-duracion.e2e.js",
+    "test:torneos:zona4-cruces": "node tests/torneos-zona4-cruces.e2e.js",
     "test:torneos:dni-provisional": "node tests/torneos-dni-provisional.e2e.js",
     "test:torneos:propiedad:seguridad": "node tests/torneos-propiedad-seguridad.e2e.js"
   },

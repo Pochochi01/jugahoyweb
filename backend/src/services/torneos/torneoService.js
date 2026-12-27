@@ -1268,6 +1268,10 @@ async function dependientes(partido, t) {
     if (JUGADO.includes(dest.estado) && !dest.es_bye) {
       throw httpError(409, `El partido siguiente (${dest.ronda === 'zona' ? `zona, partido ${dest.orden}` : dest.ronda}) ya se jugó; no se puede modificar este resultado.`);
     }
+    // Ya comenzó (en curso): sus participantes no se cambian → el resultado de origen queda fijo
+    if (dest.iniciado_at && !dest.es_bye) {
+      throw httpError(409, `El partido siguiente (${dest.ronda === 'zona' ? `zona, partido ${dest.orden}` : dest.ronda}) ya comenzó; no se puede modificar este resultado.`);
+    }
     out.push({ dest, slot: partido[slotCampo], rol });
   }
   return out;
