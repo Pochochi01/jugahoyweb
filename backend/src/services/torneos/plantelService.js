@@ -24,6 +24,7 @@ async function asegurarAbiertas(torneo, pareja, transaction) {
   inscr.asegurarAbiertas(await TorneoCategoria.findOne({ where: { torneo_id: torneo.id, categoria_id: pareja.categoria_id || torneo.categoria, genero: pareja.genero || torneo.genero }, transaction }));
 }
 const rk = require('./rankingService');
+const dniProv = require('./dniProvisional');
 
 function httpError(status, message) { return Object.assign(new Error(message), { status }); }
 const CUPO = 2;
@@ -61,7 +62,10 @@ async function validar(torneo, pareja, body, { actual = null } = {}) {
   v.fecha_nacimiento = v.fecha_nacimiento || null;
 
   if (v.nombre.length < 3 || v.nombre.length > 150) throw httpError(400, 'Nombre y apellido requeridos (3 a 150 caracteres).');
-  if (!/^\d{7,9}$/.test(v.dni)) throw httpError(400, 'DNI inválido.');
+  // DNI vacío: en un jugador existente se conserva el que tiene (no se genera otro); en un alta, el backend
+  // asigna un identificador provisional (dniProvisional.js)
+  if (!v.dni && actual) v.dni = actual.dni;
+  if (v.dni && !/^\d{7,9}$/.test(v.dni)) throw httpError(400, 'DNI inválido.');
   if (v.whatsapp && !/^\d{10,15}$/.test(v.whatsapp)) throw httpError(400, 'Teléfono / WhatsApp inválido (con código de país, ej. 549381…).');
   if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) throw httpError(400, 'Email inválido.');
   if (!['masculino', 'femenino'].includes(v.genero)) throw httpError(400, 'Género inválido.');
@@ -78,7 +82,7 @@ async function validar(torneo, pareja, body, { actual = null } = {}) {
   // DNI, email y teléfono únicos en el torneo (parejas activas, incluido el compañero)
   // (en una modificación se controla solo lo que cambia: no traba datos históricos)
   const distinto = (k) => !actual || String(v[k] ?? '') !== String(actual[k] ?? '');
-  const control = { nombre: v.nombre, dni: distinto('dni') ? v.dni : null, email: distinto('email') ? v.email : null, whatsapp: distinto('whatsapp') ? v.whatsapp : null };
+  const control = { nombre: v.nombre, dni: v.dni && distinto('dni') ? v.dni : null, email: distinto('email') ? v.email : null, whatsapp: distinto('whatsapp') ? v.whatsapp : null };
   await inscr.verificarDuplicados(torneo, [control], { excluirJugadorIds: actual ? [actual.id] : [] });
   // Posición única dentro de la pareja
   const compañeros = pareja.jugadores.filter(j => j.id !== actual?.id);
@@ -120,7 +124,8 @@ async function agregar(torneo, parejaId, body, usuario) {
     await asegurarAbiertas(torneo, p, t);
     if (p.jugadores.length >= CUPO) throw httpError(409, `La pareja ya tiene ${CUPO} jugadores: eliminá uno antes de agregar otro.`);
     const v = await validar(torneo, p, body);
-    const reg = await rk.upsertJugador(torneo.id_tenant, v, t);
+    const reg = v.dni ? await rk.upsertJugador(torneo.id_tenant, v, t) : await dniProv.registrarJugadorProvisional(torneo.id_tenant, v, t);
+    v.dni = reg.dni;
     const j = await TorneoJugador.create({ ...v, pareja_id: p.id, jugador_id: reg.id }, { transaction: t });
     await registrarCambio(torneo, p, j.id, 'CREATE', null, snapshot(j), usuario, t);
     return j;
@@ -140,12 +145,18 @@ async function modificar(torneo, parejaId, jugadorId, body, usuario) {
     if (!actual) throw httpError(404, 'El jugador no pertenece a esta pareja.');
     const antes = snapshot(actual);
     const v = await validar(torneo, p, body, { actual });
+    // Identificador provisional → DNI real: es la misma persona (se completa el dato), no un cambio de integrante
+    const completaDni = v.dni !== actual.dni && dniProv.esProvisional(actual.dni) && !dniProv.esProvisional(v.dni);
     // Con partidos jugados no se cambia el DNI (es otra persona: usar baja + alta antes de jugar)
-    if (v.dni !== actual.dni && await partidosJugados(p.id, t)) throw httpError(409, 'El jugador posee participación registrada: no se puede cambiar por otra persona.');
+    if (v.dni !== actual.dni && !completaDni && await partidosJugados(p.id, t)) throw httpError(409, 'El jugador posee participación registrada: no se puede cambiar por otra persona.');
     const cambios = Object.fromEntries(CAMPOS.filter(k => String(v[k] ?? '') !== String(antes[k] ?? '')).map(k => [k, v[k]]));
     if (!Object.keys(cambios).length) throw httpError(400, 'No hay cambios para guardar.');
-    if (cambios.dni || cambios.nombre) await asegurarAbiertas(torneo, p, t);   // cambio de integrante
-    if (cambios.dni || cambios.nombre) cambios.jugador_id = (await rk.upsertJugador(torneo.id_tenant, v, t)).id;
+    if (cambios.nombre || (cambios.dni && !completaDni)) await asegurarAbiertas(torneo, p, t);   // cambio de integrante
+    if (completaDni) {
+      const reg = await dniProv.reemplazarPorReal(torneo.id_tenant, actual.jugador_id, v.dni, t);
+      cambios.jugador_id = (reg || await rk.upsertJugador(torneo.id_tenant, v, t)).id;
+      if (cambios.nombre) await rk.upsertJugador(torneo.id_tenant, v, t);   // actualiza el nombre del registro
+    } else if (cambios.dni || cambios.nombre) cambios.jugador_id = (await rk.upsertJugador(torneo.id_tenant, v, t)).id;
     await actual.update(cambios, { transaction: t });
     await registrarCambio(torneo, p, actual.id, 'UPDATE', antes, snapshot(actual), usuario, t);
   });

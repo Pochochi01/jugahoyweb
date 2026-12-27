@@ -38,7 +38,8 @@ export function torneosStaff(client, cid) {
     // Teléfono propio del torneo (QR Baileys) → telefonoApi
     telefono: (tid) => telefonoTorneo(client, cid, tid),
     // Organizadores (solo admin del club)
-    listOrganizadores:  ()          => client.get(`${b}/organizadores`),
+    listOrganizadores:  (params)    => client.get(`${b}/organizadores`, { params }),
+    complejosOrganizador: ()        => client.get(`${b}/organizadores/complejos`),
     createOrganizador:  (d)         => client.post(`${b}/organizadores`, d),
     updateOrganizador:  (id, d)     => client.put(`${b}/organizadores/${id}`, d),
     deleteOrganizador:  (id)        => client.delete(`${b}/organizadores/${id}`),
@@ -167,7 +168,8 @@ export const torneosPublic = {
   grilla:     (tid)       => api.get(`/torneos/public/${tid}/grilla`),
   ranking:    (tid, categoria_id) => api.get(`/torneos/public/${tid}/ranking`, { params: categoria_id ? { categoria_id } : {} }),
   miPareja:   (tid, dni)  => api.get(`/torneos/public/${tid}/mi-pareja`, { params: { dni } }),
-  inscribir:  (tid, d)    => api.post(`/torneos/public/${tid}/inscripciones`, d),
+  // La inscripción pública exige cuenta de jugador: ver jugador.inscribirme (playerPortalService)
+  estadoInscripcion: (tid) => api.get(`/torneos/public/${tid}/inscripcion`),
   pagar:      (parejaId)  => api.post(`/torneos/public/parejas/${parejaId}/pagar`),
   syncPago:   (params)    => api.get('/torneos/public/pagos/sync', { params }),
   ticket:     (codigo)    => api.get(`/torneos/public/tickets/${codigo}`),

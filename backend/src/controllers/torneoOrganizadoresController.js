@@ -4,7 +4,7 @@
  * Login de organizadores + CRUD (solo lo administra el club).
  */
 const bcrypt = require('bcryptjs');
-const { TorneoOrganizador, Complex } = require('../models');
+const { TorneoOrganizador, Complex, Collaborator, sequelize } = require('../models');
 const { signOrganizador } = require('../middlewares/torneoAuth');
 
 const USUARIO_RE = /^[a-z0-9._-]{4,80}$/;
@@ -36,10 +36,68 @@ async function me(req, res) {
   res.json({ organizador: req.organizador, club });
 }
 
+// ── Complejos que el administrador puede asignar ──────────────
+/**
+ * Relación existente: torneo_organizadores.id_tenant (un organizador pertenece a UN complejo; `usuario` es único
+ * → no hay asociaciones duplicadas). Ámbito según el rol, igual que requireComplexAccess:
+ *  - general_admin: todos los complejos activos.
+ *  - complex_admin: los complejos activos de los que es dueño.
+ *  - collaborator (con permiso Torneos): los complejos donde es colaborador activo con ese permiso.
+ * Los organizadores no gestionan organizadores (requireClubAdmin).
+ */
+async function complejosAsignables(user) {
+  const attrs = ['id', 'nombre', 'ciudad'];
+  if (!user) return [];
+  if (user.rol === 'general_admin') return Complex.findAll({ where: { activo: true }, attributes: attrs, order: [['nombre', 'ASC']], raw: true });
+  if (user.rol === 'complex_admin') return Complex.findAll({ where: { owner_id: user.id, activo: true }, attributes: attrs, order: [['nombre', 'ASC']], raw: true });
+  if (user.rol === 'collaborator') {
+    const cols = await Collaborator.findAll({ where: { user_id: user.id, activo: true }, attributes: ['complex_id', 'permisos'], raw: true });
+    const ids = cols.filter(c => { const p = typeof c.permisos === 'string' ? JSON.parse(c.permisos || '{}') : (c.permisos || {}); return p.torneos; }).map(c => c.complex_id);
+    return ids.length ? Complex.findAll({ where: { id: ids, activo: true }, attributes: attrs, order: [['nombre', 'ASC']], raw: true }) : [];
+  }
+  return [];
+}
+
+/** Valida el complejo pedido: debe existir y estar dentro del ámbito del administrador. */
+async function complejoAutorizado(req, valor) {
+  const id = valor === undefined || valor === null || valor === '' ? req.clubId : Number(valor);
+  if (!Number.isInteger(id) || id <= 0) throw Object.assign(new Error('Complejo deportivo inválido.'), { status: 400 });
+  const lista = await complejosAsignables(req.user);
+  if (lista.some(c => c.id === id)) return id;
+  const existe = await Complex.count({ where: { id } });
+  throw Object.assign(new Error(existe ? 'No tenés autorización para asignar ese complejo.' : 'El complejo seleccionado no existe.'), { status: existe ? 403 : 404 });
+}
+
+const conComplejo = async (rows) => {
+  const clubs = await Complex.findAll({ where: { id: [...new Set(rows.map(r => r.id_tenant))] }, attributes: ['id', 'nombre', 'ciudad'], raw: true });
+  return rows.map(r => ({ ...r.toJSON(), complejo: clubs.find(c => c.id === r.id_tenant) || null }));
+};
+
+/** GET /organizadores/complejos — complejos asignables (selector "Complejo deportivo"). */
+async function complejos(req, res) {
+  try { res.json({ complejos: await complejosAsignables(req.user), actual: req.clubId }); } catch (err) { res.status(500).json({ message: err.message }); }
+}
+
 // ── CRUD (/api/torneos/club/:complexId/organizadores) ─────────
+/** Sin parámetros: los del club (comportamiento previo). ?todos=1: los de todos los complejos que gestiona; ?complejo_id= filtra. */
 async function list(req, res) {
-  const rows = await TorneoOrganizador.findAll({ where: { id_tenant: req.clubId }, order: [['nombre', 'ASC']] });
-  res.json(rows);
+  try {
+    let ids = [req.clubId];
+    if (req.query.todos === '1' || req.query.complejo_id) {
+      const permitidos = (await complejosAsignables(req.user)).map(c => c.id);
+      ids = req.query.complejo_id ? permitidos.filter(id => id === Number(req.query.complejo_id)) : permitidos;
+    }
+    const rows = ids.length ? await TorneoOrganizador.findAll({ where: { id_tenant: ids }, order: [['nombre', 'ASC']] }) : [];
+    res.json(await conComplejo(rows));
+  } catch (err) { res.status(500).json({ message: err.message }); }
+}
+
+/** Organizador dentro del ámbito del administrador (su club o cualquier complejo que gestione). */
+async function cargarGestionable(req) {
+  const org = await TorneoOrganizador.findByPk(req.params.id);
+  if (!org) return null;
+  if (org.id_tenant === req.clubId) return org;
+  return (await complejosAsignables(req.user)).some(c => c.id === org.id_tenant) ? org : null;
 }
 
 function validar(body, { parcial = false } = {}) {
@@ -64,9 +122,14 @@ function validar(body, { parcial = false } = {}) {
 async function create(req, res) {
   try {
     const data = validar(req.body);
+    const idTenant = await complejoAutorizado(req, req.body?.complejo_id);   // nunca se confía en el frontend
     data.password = await bcrypt.hash(data.password, 10);
-    const org = await TorneoOrganizador.create({ ...data, id_tenant: req.clubId });
-    res.status(201).json(await TorneoOrganizador.findByPk(org.id));
+    // Alta + asociación en una sola transacción: si algo falla no queda un usuario a medias
+    const org = await sequelize.transaction(async (t) => {
+      if (await TorneoOrganizador.count({ where: { usuario: data.usuario }, transaction: t, lock: t.LOCK.UPDATE })) throw Object.assign(new Error('Ese usuario ya existe.'), { status: 409 });
+      return TorneoOrganizador.create({ ...data, id_tenant: idTenant }, { transaction: t });
+    });
+    res.status(201).json((await conComplejo([await TorneoOrganizador.findByPk(org.id)]))[0]);
   } catch (err) {
     if (err.name === 'SequelizeUniqueConstraintError') return res.status(409).json({ message: 'Ese usuario ya existe.' });
     res.status(err.status || 500).json({ message: err.message });
@@ -75,12 +138,14 @@ async function create(req, res) {
 
 async function update(req, res) {
   try {
-    const org = await TorneoOrganizador.findOne({ where: { id: req.params.id, id_tenant: req.clubId } });
+    const org = await cargarGestionable(req);
     if (!org) return res.status(404).json({ message: 'Organizador no encontrado' });
     const data = validar(req.body, { parcial: true });
+    // Cambio de complejo: solo hacia un complejo autorizado. Los torneos que creó conservan su creador (no se tocan).
+    if (req.body?.complejo_id !== undefined && Number(req.body.complejo_id) !== org.id_tenant) data.id_tenant = await complejoAutorizado(req, req.body.complejo_id);
     if (data.password) data.password = await bcrypt.hash(data.password, 10);
     await org.update(data);
-    res.json(await TorneoOrganizador.findByPk(org.id));
+    res.json((await conComplejo([await TorneoOrganizador.findByPk(org.id)]))[0]);
   } catch (err) {
     if (err.name === 'SequelizeUniqueConstraintError') return res.status(409).json({ message: 'Ese usuario ya existe.' });
     res.status(err.status || 500).json({ message: err.message });
@@ -88,9 +153,10 @@ async function update(req, res) {
 }
 
 async function remove(req, res) {
-  const n = await TorneoOrganizador.destroy({ where: { id: req.params.id, id_tenant: req.clubId } });
-  if (!n) return res.status(404).json({ message: 'Organizador no encontrado' });
+  const org = await cargarGestionable(req);
+  if (!org) return res.status(404).json({ message: 'Organizador no encontrado' });
+  await org.destroy();
   res.json({ ok: true });
 }
 
-module.exports = { login, me, list, create, update, remove };
+module.exports = { login, me, list, create, update, remove, complejos, complejosAsignables };

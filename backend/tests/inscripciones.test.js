@@ -17,7 +17,9 @@ test('datos obligatorios: público vs panel', () => {
   const sinContacto = { nombre: 'Juan', dni: '32123456', email: null, whatsapp: null };
   assert.doesNotThrow(() => ii.exigirDatos(sinContacto, 0, { admin: true }));
   assert.throws(() => ii.exigirDatos(sinContacto, 0, { admin: false }), (e) => e.status === 400 && e.faltantes.join() === 'email,teléfono');
-  assert.throws(() => ii.exigirDatos({ ...sinContacto, dni: null }, 0, { admin: true }), /DNI/);
+  // DNI vacío se acepta (el backend asigna un ID provisional al inscribir); uno mal formado se rechaza
+  assert.doesNotThrow(() => ii.exigirDatos({ ...sinContacto, dni: null }, 0, { admin: true }));
+  assert.throws(() => ii.exigirDatos({ ...sinContacto, dni: '123' }, 0, { admin: true }), /DNI inválido/);
   assert.throws(() => ii.exigirDatos({ ...sinContacto, email: 'x@' }, 0, { admin: true }), /email inválido/);
 });
 

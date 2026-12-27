@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { Trophy, CalendarDays, Users, CreditCard, Download, MapPin, LayoutGrid } from 'lucide-react';
 import { torneosPublic, uploadUrl } from '../../services/torneosService';
-import InscripcionForm from '../../components/torneos/InscripcionForm';
+import InscripcionJugador from '../../components/torneos/InscripcionJugador';
 import { TablaZona, ZonaGrilla, Bracket, RankingJugadores } from '../../components/torneos/FixtureViews';
 import { CategoriaTabs } from '../../components/torneos/CategoriasSelect';
 import GrillaPublica from '../../components/torneos/GrillaPublica';
@@ -49,7 +49,8 @@ export function TorneoPublicPage() {
   const [torneo, setTorneo] = useState(null);
   const [fx, setFx] = useState(null);
   const [ranking, setRanking] = useState([]);
-  const [tab, setTab] = useState(params.get('pareja') ? 'mi' : 'info');
+  // ?tab=inscripcion: enlace "Compartir inscripción" (solo pestañas conocidas)
+  const [tab, setTab] = useState(params.get('pareja') ? 'mi' : (['inscripcion', 'grilla', 'fixture', 'llave', 'posiciones'].includes(params.get('tab')) ? params.get('tab') : 'info'));
   const [error, setError] = useState('');
   const [categoria, setCategoria] = useState(null);   // cuadro visible (torneos con varias categorías)
   const [grilla, setGrilla] = useState(null);         // grilla de partidos (solo lectura)
@@ -78,7 +79,7 @@ export function TorneoPublicPage() {
 
   const tabs = [
     ['info', 'Torneo', Trophy],
-    ...(torneo.estado === 'inscripcion' ? [['inscripcion', 'Inscribirme', Users]] : []),
+    ...(torneo.estado === 'inscripcion' || tab === 'inscripcion' ? [['inscripcion', 'Inscribirme', Users]] : []),
     ['mi', 'Mis partidos', CreditCard],
     ['grilla', 'Grilla', LayoutGrid],
     ['fixture', 'Fixture', CalendarDays],
@@ -148,19 +149,6 @@ export function TorneoPublicPage() {
 }
 
 function Inscripcion({ torneo }) {
-  const [hecho, setHecho] = useState(null);
-  if (torneo.cupos_libres <= 0) return <div className="card text-center py-8">No quedan cupos.</div>;
-  if (hecho) {
-    return (
-      <div className="card space-y-3 text-center py-8">
-        <div className="text-lg font-semibold">¡Inscripción recibida!</div>
-        <p className="text-sm text-muted-foreground">Te enviamos la confirmación por WhatsApp.</p>
-        {hecho.requiere_pago
-          ? <button className="btn-primary" onClick={() => irAPagar(hecho.pareja_id).catch(e => alert(errMsg(e)))}>Pagar {money(hecho.monto)} con MercadoPago</button>
-          : <p className="text-green-400">Tu lugar está confirmado. El ticket QR llegó a tu WhatsApp.</p>}
-      </div>
-    );
-  }
   return (
     <div className="space-y-3">
       {torneo.franjas_juego?.length > 0 && (
@@ -168,7 +156,7 @@ function Inscripcion({ torneo }) {
           Se juega en: {torneo.franjas_juego.map(f => `${f.fecha ? fechaCorta(f.fecha) : 'todos los días'} ${f.desde}-${f.hasta}`).filter((v, i, a) => a.indexOf(v) === i).join(' · ')}
         </p>
       )}
-      <InscripcionForm torneo={torneo} onSubmit={async (d) => setHecho(await torneosPublic.inscribir(torneo.id, d))} />
+      <InscripcionJugador torneo={torneo} onPagar={(parejaId) => irAPagar(parejaId).catch(e => alert(errMsg(e)))} />
     </div>
   );
 }

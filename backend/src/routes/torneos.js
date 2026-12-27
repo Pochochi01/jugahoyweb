@@ -69,7 +69,8 @@ router.get ('/public/:torneoId/fixture',        pub.fixture);
 router.get ('/public/:torneoId/grilla',         pub.grilla);
 router.get ('/public/:torneoId/ranking',        pub.ranking);
 router.get ('/public/:torneoId/mi-pareja',      pub.miPareja);
-router.post('/public/:torneoId/inscripciones',  optionalUser, inscr.inscribirPublico);
+router.post('/public/:torneoId/inscripciones',  optionalUser, inscr.inscribirPublico);   // retirado → 401 REQUIERE_CUENTA_JUGADOR
+router.get('/public/:torneoId/inscripcion',     inscr.estadoEnlace);
 
 // ── Organizador: login ────────────────────────────────────────
 router.post('/organizador/login', orgs.login);
@@ -83,6 +84,7 @@ club.get('/organizador/me', orgs.me);
 club.get('/torneos-permisos', plantel.misPermisos);
 
 // Organizadores (solo admins del club)
+club.get   ('/organizadores/complejos', requireClubAdmin, orgs.complejos);
 club.get   ('/organizadores',     requireClubAdmin, orgs.list);
 club.post  ('/organizadores',     requireClubAdmin, orgs.create);
 club.put   ('/organizadores/:id', requireClubAdmin, orgs.update);

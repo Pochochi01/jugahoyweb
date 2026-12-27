@@ -57,7 +57,11 @@
     "test:torneos:traslado": "node tests/torneos-traslado-pareja.e2e.js",
     "test:torneos:grilla:proximos": "node tests/torneos-grilla-proximos.e2e.js",
     "test:torneos:grilla:horario": "node tests/torneos-grilla-horario.e2e.js",
-    "test:torneos:propiedad": "node tests/torneos-propiedad.e2e.js"
+    "test:torneos:propiedad": "node tests/torneos-propiedad.e2e.js",
+    "test:torneos:inscripcion-jugador": "node tests/torneos-inscripcion-jugador.e2e.js",
+    "test:torneos:organizador-complejo": "node tests/torneos-organizador-complejo.e2e.js",
+    "test:torneos:dni-provisional": "node tests/torneos-dni-provisional.e2e.js",
+    "test:torneos:propiedad:seguridad": "node tests/torneos-propiedad-seguridad.e2e.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.24",

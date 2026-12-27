@@ -114,7 +114,9 @@ async function login(dniRaw, password, req) {
   if (!acceso) {
     const pids = await jugadorIdsDe(dni);
     const juega = await TorneoJugador.count({ where: { [Op.or]: [{ dni }, ...(pids.length ? [{ jugador_id: pids }] : [])] } });
-    if (!juega || String(password) !== dni) { log(req, 'login_fail', { dni, status: 401 }); throw httpError(401, 'DNI o contraseña incorrectos'); }
+    // Un identificador provisional (jugador inscripto sin DNI) no es una identidad: no habilita el primer ingreso
+    const provisional = require('./torneos/dniProvisional').esProvisional(dni);
+    if (!juega || provisional || String(password) !== dni) { log(req, 'login_fail', { dni, status: 401 }); throw httpError(401, 'DNI o contraseña incorrectos'); }
     acceso = await PlayerAccess.create({ dni, password_hash: await bcrypt.hash(dni, 10), must_change_password: true });
   }
   if (!acceso.activo) { log(req, 'login_fail', { dni, status: 403 }); throw httpError(403, 'Tu acceso está deshabilitado. Consultá con el club.'); }
@@ -346,5 +348,5 @@ async function ligaHistorial(acceso, id, q = {}) {
 module.exports = {
   login, cambiarClave, solicitarRecuperacion, restablecer, log, reconstruirIndice,
   dashboard, torneos, torneo, standings, groups, brackets, matches, liga, ligaHistorial,
-  limpiarDni, _cache: cache,
+  limpiarDni, visibles, serialTorneos, _cache: cache,
 };

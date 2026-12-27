@@ -24,6 +24,9 @@ api.interceptors.response.use(
 
 export const jugadorAuth = {
   login:        (dni, password) => api.post('/auth/login', { dni, password }),
+  registrar:    (datos)         => api.post('/auth/register', datos),
+  // Cuenta de la app autenticada con Google (token 'token' de /auth/callback) → sesión de jugador
+  google:       (datos)         => api.post('/auth/google', { ...datos, app_token: localStorage.getItem('token') }),
   cambiarClave: (actual, nueva) => api.post('/auth/change-password', { actual, nueva }),
   olvide:       (dni)           => api.post('/auth/forgot', { dni }),
   restablecer:  (token, nueva)  => api.post('/auth/reset', { token, nueva }),
@@ -34,6 +37,11 @@ export const jugadorAuth = {
 export const jugador = {
   dashboard: ()                => api.get('/dashboard'),
   torneos:   (params)          => api.get('/tournaments', { params }),
+  explorar:  (params)          => api.get('/explorar', { params }),
+  perfil:    ()                => api.get('/perfil'),
+  guardarPerfil: (d)           => api.post('/perfil', d),
+  companero: (dni)             => api.get('/companero', { params: { dni } }),
+  inscribirme: (tid, d)        => api.post(`/torneos/${tid}/inscripcion`, d),
   torneo:    (id, params)      => api.get(`/tournament/${id}`, { params }),
   posiciones:(id, params)      => api.get(`/tournament/${id}/standings`, { params }),
   partidos:  (id, params)      => api.get(`/tournament/${id}/matches`, { params }),

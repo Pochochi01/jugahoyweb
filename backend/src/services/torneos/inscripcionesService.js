@@ -61,12 +61,13 @@ async function completarDatos(clubId, j, transaction) {
 }
 
 /**
- * Datos obligatorios. Público: DNI, email y teléfono. Panel (administrativo): DNI (identidad del
- * jugador para ranking y portal); email y teléfono pueden quedar vacíos.
+ * Datos obligatorios. Público: email y teléfono. Panel (administrativo): email y teléfono pueden quedar vacíos.
+ * DNI: si se informa debe ser válido; vacío se acepta y el backend asigna un identificador provisional
+ * (dniProvisional.js) al registrar la inscripción.
  */
 function exigirDatos(j, i, { admin }) {
   const n = `Jugador ${i + 1}${j.nombre ? ` (${j.nombre})` : ''}`;
-  if (!/^\d{7,9}$/.test(j.dni || '')) throw httpError(400, `${n}: DNI inválido o faltante.`);
+  if (j.dni && !/^\d{7,9}$/.test(j.dni)) throw httpError(400, `${n}: DNI inválido.`);
   if (j.email && !EMAIL_RE.test(j.email)) throw httpError(400, `${n}: email inválido.`);
   if (j.whatsapp && !/^\d{10,15}$/.test(j.whatsapp)) throw httpError(400, `${n}: WhatsApp inválido (con código de país, ej. 549381...).`);
   if (!admin) {

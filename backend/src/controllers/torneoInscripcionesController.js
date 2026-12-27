@@ -182,6 +182,10 @@ async function validarTicket(req, res) {
       include: [{ model: Torneo, as: 'torneo', where: { id_tenant: req.clubId } }, { model: TorneoJugador, as: 'jugador' }],
     });
     if (!ticket) return res.status(404).json({ message: 'Ticket inválido para este club.' });
+    // Marcar el ingreso es una operación del torneo: solo quien lo administra (creador / Admin General)
+    if (!require('../services/torneos/torneoPropiedad').puedeModificar(req, ticket.torneo)) {
+      return res.status(403).json({ message: `Este ticket es del torneo "${ticket.torneo.nombre}": solo quien lo administra puede validarlo.`, codigo: 'NO_ES_CREADOR' });
+    }
     const yaUsado = ticket.usado_at;
     if (!yaUsado) await ticket.update({ usado_at: new Date() });
     res.json({ ok: true, ya_usado: Boolean(yaUsado), usado_at: ticket.usado_at, jugador: ticket.jugador.nombre, torneo: ticket.torneo.nombre });
@@ -189,18 +193,18 @@ async function validarTicket(req, res) {
 }
 
 // ── Público ───────────────────────────────────────────────────
+/**
+ * POST /public/:torneoId/inscripciones — RETIRADO: la inscripción pública exige cuenta de jugador
+ * (POST /api/player/torneos/:id/inscripcion: el jugador autenticado + su compañero). Se responde 401
+ * con un código estable para que clientes viejos lleven al ingreso. La carga desde el panel no cambia.
+ */
 async function inscribirPublico(req, res) {
-  try {
-    const torneo = await Torneo.findByPk(req.params.torneoId);
-    if (!torneo) return res.status(404).json({ message: 'Torneo no encontrado' });
-    const pareja = await svc.inscribirPareja(torneo, req.body, { userId: req.user?.id });
-    res.status(201).json({
-      pareja_id: pareja.id,
-      estado_pago: pareja.estado_pago,
-      monto: Number(torneo.precio_inscripcion),
-      requiere_pago: pareja.estado_pago !== 'pagado',
-    });
-  } catch (err) { send(res, err); }
+  res.status(401).json({ message: 'Para inscribirte tenés que ingresar con tu cuenta de jugador.', codigo: 'REQUIERE_CUENTA_JUGADOR' });
+}
+
+/** GET /public/:torneoId/inscripcion — estado del enlace de inscripción (abierta / cerrada, divisiones, cupos). */
+async function estadoEnlace(req, res) {
+  try { res.json(await require('../services/playerInscripcionService').estadoEnlace(req.params.torneoId)); } catch (err) { send(res, err); }
 }
 
 // ── Inscripciones inteligentes ────────────────────────────────
@@ -234,4 +238,4 @@ async function auditoria(req, res) {
   try { res.json(await inscr.historial(req.torneo, { categoria_id: req.query.categoria_id })); } catch (err) { send(res, err); }
 }
 
-module.exports = { list, create, update, setPago, validarTicket, inscribirPublico, buscarJugadores, estadoInscripciones, reabrirInscripciones, auditoria };
+module.exports = { list, create, update, setPago, validarTicket, inscribirPublico, estadoEnlace, buscarJugadores, estadoInscripciones, reabrirInscripciones, auditoria };

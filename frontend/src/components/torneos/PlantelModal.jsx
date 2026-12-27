@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Users, Plus, Pencil, Trash2, History } from 'lucide-react';
+import { Users, Plus, Pencil, Trash2, History, RefreshCw } from 'lucide-react';
 import { ModalTorneo } from './ReprogramarModal';
+import { esDniProvisional, etiquetaDni } from '../../utils/dni';
 import { CATEGORIAS, catLabel, catNombre, catNombreTorneo, errMsg } from '../../utils/torneos';
 
 const VACIO = { nombre: '', dni: '', whatsapp: '', email: '', categoria: '', genero: '', fecha_nacimiento: '', posicion: '', observaciones: '' };
@@ -28,7 +29,7 @@ export default function PlantelModal({ svc, torneo, pareja, permisos = {}, onClo
 
   const guardar = async (e) => {
     e.preventDefault(); setMsg({});
-    if (!form.nombre.trim() || !form.dni || !form.whatsapp || !form.categoria) return setMsg({ error: 'Completá nombre, DNI, teléfono y categoría.' });
+    if (!form.nombre.trim() || !form.whatsapp || !form.categoria) return setMsg({ error: 'Completá nombre, teléfono y categoría.' });
     if (!window.confirm(form.id ? `¿Guardar los cambios de ${form.nombre}?` : `¿Agregar a ${form.nombre} a la pareja?`)) return;
     setGuardando(true);
     const body = { ...form, categoria: Number(form.categoria), posicion: form.posicion || null, fecha_nacimiento: form.fecha_nacimiento || null };
@@ -59,11 +60,13 @@ export default function PlantelModal({ svc, torneo, pareja, permisos = {}, onClo
               <li key={j.id} className="px-3 py-2.5 flex flex-wrap items-start gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="font-medium break-words">{j.nombre}{j.posicion && <span className="ml-2 badge-neutral">{POSICION[j.posicion]}</span>}</div>
-                  <div className="text-xs text-muted-foreground">DNI {j.dni} · {catLabel(j.categoria)} · {j.whatsapp}{j.email ? ` · ${j.email}` : ''}</div>
+                  <div className="text-xs text-muted-foreground">{etiquetaDni(j.dni)} · {catLabel(j.categoria)} · {j.whatsapp}{j.email ? ` · ${j.email}` : ''}</div>
                   {j.observaciones && <div className="text-xs italic text-muted-foreground">{j.observaciones}</div>}
                 </div>
                 <div className="flex gap-1 shrink-0">
                   {puede('tournament.team.update_player') && <button className="btn-ghost btn-sm" onClick={() => setForm({ ...VACIO, ...j, fecha_nacimiento: j.fecha_nacimiento || '', posicion: j.posicion || '', observaciones: j.observaciones || '', email: j.email || '' })}><Pencil className="w-4 h-4" /> Editar</button>}
+                  {/* Cambiar jugador: reemplazo por otra persona (nuevo DNI) — auditado; bloqueado con zonas armadas o partidos jugados */}
+                  {puede('tournament.team.update_player') && !data.participacion && <button className="btn-ghost btn-sm" onClick={() => setForm({ ...VACIO, id: j.id, reemplaza: j.nombre, genero: j.genero || generoDefault, categoria: j.categoria || catPareja })}><RefreshCw className="w-4 h-4" /> Cambiar jugador</button>}
                   {puede('tournament.team.remove_player') && !data.participacion && <button className="btn-ghost btn-sm !text-danger" onClick={() => eliminar(j)} aria-label={`Eliminar a ${j.nombre}`}><Trash2 className="w-4 h-4" /></button>}
                 </div>
               </li>
@@ -78,10 +81,10 @@ export default function PlantelModal({ svc, torneo, pareja, permisos = {}, onClo
 
           {form && (
             <form onSubmit={guardar} className="card space-y-3 border-primary/40">
-              <div className="font-semibold text-sm">{form.id ? `Editar a ${form.nombre}` : 'Nuevo jugador'}</div>
+              <div className="font-semibold text-sm">{form.reemplaza ? `Cambiar a ${form.reemplaza} por:` : form.id ? `Editar a ${form.nombre}` : 'Nuevo jugador'}</div>
               <div className="grid sm:grid-cols-2 gap-2">
                 <label className="text-xs text-muted-foreground sm:col-span-2">Nombre y apellido *<input className="input text-sm" maxLength={150} value={form.nombre} onChange={e => set('nombre', e.target.value)} /></label>
-                <label className="text-xs text-muted-foreground">DNI *<input className="input text-sm" inputMode="numeric" value={form.dni} onChange={e => set('dni', e.target.value)} /></label>
+                <label className="text-xs text-muted-foreground">{esDniProvisional(form.dni) ? 'DNI (hoy tiene un ID provisional: cargá el DNI real)' : 'DNI (vacío = ID provisional)'}<input className="input text-sm" inputMode="numeric" value={form.dni} onChange={e => set('dni', e.target.value)} /></label>
                 <label className="text-xs text-muted-foreground">Teléfono / WhatsApp *<input className="input text-sm" inputMode="tel" placeholder="5493811234567" value={form.whatsapp} onChange={e => set('whatsapp', e.target.value)} /></label>
                 <label className="text-xs text-muted-foreground">Email<input className="input text-sm" type="email" value={form.email} onChange={e => set('email', e.target.value)} /></label>
                 <label className="text-xs text-muted-foreground">Fecha de nacimiento<input className="input text-sm" type="date" value={form.fecha_nacimiento} onChange={e => set('fecha_nacimiento', e.target.value)} /></label>

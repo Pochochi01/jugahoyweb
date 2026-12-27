@@ -17,6 +17,14 @@ const PlayerAccess = sequelize.define('PlayerAccess', {
   reset_expira: T.DATE,
   ultimo_login: T.DATE,
   indice_actualizado: T.DATE,
+  // Perfil (migración 081): datos de inscripción y cuenta Google vinculada
+  nombre: T.STRING(120),
+  email: T.STRING(150),
+  telefono: T.STRING(20),
+  genero: T.STRING(10),
+  categoria: T.TINYINT,
+  user_id: T.INTEGER,
+  origen: T.STRING(20),
 }, { tableName: 'player_access', underscored: true });
 
 const PlayerTournamentIndex = sequelize.define('PlayerTournamentIndex', {

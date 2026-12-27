@@ -35,6 +35,7 @@ const { validarLlave } = brackets;
 const { validateResult } = require('./resultValidation');
 const fmt = require('./formatoPartido');
 const inscr = require('./inscripcionesService');
+const dniProv = require('./dniProvisional');
 const dv = require('./divisiones');
 const visibilidad = require('./visibilidad');
 const { frontendUrl } = require('../../config/urls');
@@ -181,7 +182,7 @@ async function inscribirPareja(torneo, data, opts = {}) {
     }
     return { nombre, dni, whatsapp: whatsapp || null, categoria, genero: j.genero, email: email || null };
   });
-  if (limpios[0].dni === limpios[1].dni) throw httpError(400, 'Los dos jugadores no pueden tener el mismo DNI.');
+  if (limpios[0].dni && limpios[0].dni === limpios[1].dni) throw httpError(400, 'Los dos jugadores no pueden tener el mismo DNI.');
   // Género de los jugadores (dato de cada jugador) compatible con la división elegida
   if (!dv.generoParejaOk(tc.genero, limpios.map(j => j.genero))) throw httpError(400, dv.mensajeGenero(tc.genero));
 
@@ -212,13 +213,21 @@ async function inscribirPareja(torneo, data, opts = {}) {
       monto: torneo.precio_inscripcion,
       user_id: opts.userId || null,
     }, { transaction: t });
-    // Registro único del jugador en el club (base del ranking por liga)
+    // Registro único del jugador en el club (base del ranking por liga). Sin DNI → identificador provisional
+    // único, generado acá dentro de la transacción (si la inscripción falla, se revierte con ella).
     const registros = [];
-    for (const j of limpios) registros.push(await rk.upsertJugador(torneo.id_tenant, j, t));
-    await TorneoJugador.bulkCreate(limpios.map((j, i) => ({ ...j, pareja_id: p.id, jugador_id: registros[i].id })), { transaction: t });
+    const reservados = new Set();
+    for (const j of limpios) {
+      if (j.dni) { registros.push(await rk.upsertJugador(torneo.id_tenant, j, t)); continue; }
+      const reg = await dniProv.registrarJugadorProvisional(torneo.id_tenant, j, t, reservados);
+      j.dni = reg.dni;
+      j.dni_provisional = true;
+      registros.push(reg);
+    }
+    await TorneoJugador.bulkCreate(limpios.map(({ dni_provisional, ...j }, i) => ({ ...j, pareja_id: p.id, jugador_id: registros[i].id })), { transaction: t });
     await inscr.auditar(torneo, {
       categoria_id: catTorneo, genero: tc.genero, pareja_id: p.id, accion: 'inscripcion_creada',
-      detalle: { origen: opts.porOrganizador ? 'panel' : 'publico', jugadores: limpios.map(j => ({ nombre: j.nombre, dni: j.dni })), autocompletados },
+      detalle: { origen: opts.porOrganizador ? 'panel' : 'publico', jugadores: limpios.map(j => ({ nombre: j.nombre, dni: j.dni, ...(j.dni_provisional ? { dni_provisional: true } : {}) })), autocompletados },
       usuario: opts.usuario || (opts.userId ? { id: opts.userId } : {}),
     }, t);
     return p;

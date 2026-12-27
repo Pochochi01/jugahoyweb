@@ -72,9 +72,19 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     ok(Array.isArray(d1.data.conflictos) && d1.data.conflictos.length >= 1, 'el error trae la lista de conflictos');
 
     // ── Datos obligatorios: público vs panel ──
-    const pub = await call('POST', `/public/${t.id}/inscripciones`, { jugadores: [jug(6, { email: '' }), jug(7)], horarios_preferidos: franja }, null, true);
+    // La inscripción pública ahora pasa por el portal de jugador (cuenta + pareja), que usa el mismo
+    // torneoService.inscribirPareja sin porOrganizador: se valida ese camino directamente.
+    // El POST anónimo quedó retirado → 401 REQUIERE_CUENTA_JUGADOR.
+    const anonimo = await call('POST', `/public/${t.id}/inscripciones`, { jugadores: [jug(6), jug(7)], horarios_preferidos: franja }, null, true);
+    ok(anonimo.status === 401 && anonimo.data?.codigo === 'REQUIERE_CUENTA_JUGADOR', 'POST público anónimo → 401 (requiere cuenta de jugador)');
+    const tsvc = require('../src/services/torneos/torneoService');
+    const publico = async (body) => {
+      try { const p = await tsvc.inscribirPareja(await require('../src/models').Torneo.findByPk(t.id), body, {}); return { status: 201, data: p }; }
+      catch (e) { return { status: e.status || 500, data: { message: e.message, faltantes: e.faltantes } }; }
+    };
+    const pub = await publico({ jugadores: [jug(6, { email: '' }), jug(7)], horarios_preferidos: franja });
     ok(pub.status === 400 && pub.data.faltantes?.includes('email'), `público sin email → 400 (${pub.data?.message})`);
-    const pub2 = await call('POST', `/public/${t.id}/inscripciones`, { jugadores: [jug(6), jug(7)], horarios_preferidos: franja }, null, true);
+    const pub2 = await publico({ jugadores: [jug(6), jug(7)], horarios_preferidos: franja });
     ok(pub2.status === 201, 'público con datos completos → inscripto');
     const adm = await alta(jug(8, { email: '', whatsapp: '' }), jug(9));
     ok(adm.status === 201 && adm.data.jugadores.some(j => j.dni === dni(8) && !j.whatsapp && !j.email), 'panel (administrativo) puede inscribir sin email ni teléfono');
@@ -108,7 +118,7 @@ const ok = (c, msg) => { total++; console.log(`${c ? '✔' : '✘'} ${msg}`); if
     ok((await call('POST', `/torneos/${t.id}/inscripciones/reabrir`, { motivo: '' })).status === 400, 'reabrir sin motivo → 400');
     ok((await call('POST', `/torneos/${t.id}/inscripciones/reabrir`, { motivo: 'Se agregó pareja faltante por error administrativo.' })).status === 200, 'admin reabre con motivo');
     ok((await alta(jug(20), jug(21))).status === 201, 'con las inscripciones reabiertas el panel agrega la pareja faltante');
-    const pubCerrado = await call('POST', `/public/${t.id}/inscripciones`, { jugadores: [jug(23), jug(24)], horarios_preferidos: franja }, null, true);
+    const pubCerrado = await publico({ jugadores: [jug(23), jug(24)], horarios_preferidos: franja });
     ok(pubCerrado.status === 409, 'la web pública sigue cerrada (la categoría ya tiene fixture)');
     ok((await call('POST', `/torneos/${t.id}/zonas/generar`, { notificar: false })).status === 200, 'rearmar zonas con la pareja nueva');
     ok((await call('GET', `/torneos/${t.id}/inscripciones/estado`)).data.cerradas === true, 'al rearmar, las inscripciones se vuelven a cerrar');

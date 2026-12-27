@@ -27,7 +27,7 @@ import PWABadge           from './components/PWABadge';
 import { TorneosListPage, TorneoPublicPage, TorneoTicketPage } from './pages/torneos/TorneoPublicPages';
 import { OrganizadorLogin, OrganizadorPanel } from './pages/organizador/OrganizadorPages';
 import { ProfesorLogin, ProfesorPanel } from './pages/profesor/ProfesorPages';
-import { JugadorLogin, JugadorCambiarClave, JugadorRecuperar, JugadorDashboard, JugadorTorneos, JugadorTorneo, JugadorLigas, JugadorLiga, JugadorResultados, JugadorPosiciones } from './pages/jugador/JugadorPages';
+import { JugadorLogin, JugadorRegistro, JugadorCambiarClave, JugadorRecuperar, JugadorDashboard, JugadorTorneos, JugadorTorneo, JugadorLigas, JugadorLiga, JugadorResultados, JugadorPosiciones } from './pages/jugador/JugadorPages';
 import EscuelaPortalPage from './pages/escuela/EscuelaPortalPage';
 import GymSocioPage from './pages/GymSocioPage';
 import MercadoPagoCallbackPage from './pages/MercadoPagoCallbackPage';
@@ -83,6 +83,7 @@ export default function App() {
       {/* Portal de Jugador de torneos (login por DNI, solo lectura) */}
       <Route path="/jugador"                element={<Navigate to="/jugador/dashboard" replace />} />
       <Route path="/jugador/login"          element={<JugadorLogin />} />
+      <Route path="/jugador/registro"       element={<JugadorRegistro />} />
       <Route path="/jugador/cambiar-clave"  element={<JugadorCambiarClave />} />
       <Route path="/jugador/recuperar"      element={<JugadorRecuperar />} />
       <Route path="/jugador/dashboard"      element={<JugadorDashboard />} />

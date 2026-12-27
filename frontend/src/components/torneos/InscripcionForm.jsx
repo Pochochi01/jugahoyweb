@@ -81,7 +81,7 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
     if (!categoria) return setError('Elegí la categoría en la que juega la pareja.');
     if (!genero || !generosCat.includes(genero)) return setError('Elegí el género (Masculino, Femenino o Mixto) habilitado para esa categoría.');
     for (const [i, j] of jugadores.entries()) {
-      if (!j.nombre.trim() || !j.dni || !j.categoria) return setError(`Completá nombre, DNI y categoría del jugador ${i + 1}.`);
+      if (!j.nombre.trim() || !j.categoria) return setError(`Completá nombre y categoría del jugador ${i + 1}.`);
       if (!admin && (!j.whatsapp || !j.email)) return setError(`Jugador ${i + 1}: completá ${[!j.email && 'email', !j.whatsapp && 'teléfono'].filter(Boolean).join(' y ')} para finalizar la inscripción.`);
     }
     if (!horarios.length) return setError('Indicá al menos un horario en el que puedan jugar.');
@@ -134,7 +134,7 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
               input={(p) => <input className="input" placeholder="Nombre y apellido *" value={j.nombre} onChange={e => setJ(i, 'nombre', e.target.value)} {...p} />} valor={j.nombre} />
             <div className="grid grid-cols-2 gap-2">
               <CampoSugerido svc={svc} torneo={torneo} genero={j.genero} campo="dni" onElegir={r => elegir(i, r)} valor={j.dni}
-                input={(p) => <input className="input" inputMode="numeric" placeholder="DNI *" value={j.dni} onChange={e => setJ(i, 'dni', e.target.value)} {...p} />} />
+                input={(p) => <input className="input" inputMode="numeric" placeholder="DNI (opcional)" value={j.dni} onChange={e => setJ(i, 'dni', e.target.value)} {...p} />} />
               <select className="input" value={j.categoria} onChange={e => setJ(i, 'categoria', e.target.value)} aria-label="Categoría del jugador">
                 <option value="">Categoría *</option>
                 {categoriasValidas.map(c => <option key={c} value={c}>{catLabel(c)}</option>)}
@@ -154,6 +154,9 @@ export default function InscripcionForm({ torneo, onSubmit, submitLabel = 'Inscr
                 <Sparkles className="w-3 h-3" /> Datos completados de {elegidos[i].origen === 'usuario' ? 'un usuario registrado' : 'la base del club'}
                 {elegidos[i].ranking != null && ` · ${elegidos[i].ranking} pts ranking`}{elegidos[i].categoria && ` · habitual ${catLabel(elegidos[i].categoria)}`}
               </p>
+            )}
+            {!j.dni && j.nombre.trim() && (
+              <p className="text-[11px] text-muted-foreground">Sin DNI: si no está en la base del club, se le asigna un ID provisional al guardar (se puede reemplazar después por el DNI real).</p>
             )}
             {admin && (!j.email || !j.whatsapp) && j.nombre && j.dni && (
               <p className="text-[11px] text-amber-400">Sin {[!j.email && 'email', !j.whatsapp && 'teléfono'].filter(Boolean).join(' ni ')}: si existe en la base se completa al guardar.</p>

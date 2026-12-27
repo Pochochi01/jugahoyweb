@@ -36,7 +36,7 @@ export default function TorneosTab({ complexId }) {
       </div>
       {vista === 'torneos' && <ListaTorneos svc={svc} onOpen={setAbierto} />}
       {vista === 'ranking' && <RankingAnual svc={svc} adminGeneral={isGeneralAdmin} />}
-      {vista === 'organizadores' && <Organizadores svc={svc} />}
+      {vista === 'organizadores' && <Organizadores svc={svc} complexId={complexId} />}
       {vista === 'tickets' && <ValidarTicket svc={svc} />}
       {vista === 'notificaciones' && <NotificacionesPanel svc={svc} />}
       {vista === 'plantillas' && isGeneralAdmin && <PlantillasLlaves svc={svc} />}
@@ -101,18 +101,28 @@ export function ListaTorneos({ svc, onOpen }) {
 
 const ORG_VACIO = { nombre: '', usuario: '', password: '', whatsapp: '' };
 
-function Organizadores({ svc }) {
+/**
+ * Usuarios del módulo Torneos (organizadores). Cada uno pertenece a un complejo (id_tenant): se elige al crearlo
+ * entre los complejos que el administrador puede asignar (lista del backend, que vuelve a validar todo).
+ */
+function Organizadores({ svc, complexId }) {
   const [rows, setRows] = useState(null);
+  const [complejos, setComplejos] = useState([]);
+  const [filtro, setFiltro] = useState('');
   const [form, setForm] = useState(null);   // null | { ...campos, id? }
   const [error, setError] = useState('');
-  const cargar = useCallback(() => svc.listOrganizadores().then(setRows).catch(e => setError(errMsg(e))), [svc]);
+  const cargar = useCallback(() => svc.listOrganizadores(filtro ? { complejo_id: filtro } : { todos: '1' }).then(setRows).catch(e => setError(errMsg(e))), [svc, filtro]);
   useEffect(() => { cargar(); }, [cargar]);
+  useEffect(() => { svc.complejosOrganizador().then(r => setComplejos(r.complejos)).catch(() => setComplejos([])); }, [svc]);
+  const varios = complejos.length > 1;
 
   const guardar = async (e) => {
     e.preventDefault(); setError('');
+    const { id, complejo, id_tenant, ...d } = form;   // eslint-disable-line no-unused-vars
+    if (!d.complejo_id || !complejos.some(c => c.id === Number(d.complejo_id))) return setError('Elegí un complejo deportivo válido.');
     try {
-      const { id, ...d } = form;
-      if (id) await svc.updateOrganizador(id, d); else await svc.createOrganizador(d);
+      const body = { ...d, complejo_id: Number(d.complejo_id) };
+      if (id) await svc.updateOrganizador(id, body); else await svc.createOrganizador(body);
       setForm(null); cargar();
     } catch (err) { setError(errMsg(err)); }
   };
@@ -122,15 +132,30 @@ function Organizadores({ svc }) {
     <div className="space-y-4 max-w-3xl">
       <p className="text-sm text-muted-foreground">
         Los organizadores ingresan en <a href="/organizador/login" className="text-primary hover:underline">/organizador/login</a> y
-        gestionan inscripciones, pagos, canchas, resultados y comunicación de los torneos de este club.
+        gestionan los torneos del complejo asignado: administran los que crean y ven, sin modificar, los de otros usuarios.
       </p>
-      {!form && <button className="btn-primary text-sm flex items-center gap-1" onClick={() => setForm(ORG_VACIO)}><Plus className="w-4 h-4" /> Nuevo organizador</button>}
+      <div className="flex flex-wrap items-center gap-2">
+        {!form && <button className="btn-primary text-sm flex items-center gap-1" onClick={() => setForm({ ...ORG_VACIO, complejo_id: complejos.some(c => c.id === Number(complexId)) ? Number(complexId) : (complejos[0]?.id || '') })}><Plus className="w-4 h-4" /> Nuevo organizador</button>}
+        {varios && (
+          <select className="input !w-auto max-w-full ml-auto text-sm" value={filtro} onChange={e => setFiltro(e.target.value)} aria-label="Filtrar por complejo">
+            <option value="">Todos los complejos</option>
+            {complejos.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+          </select>
+        )}
+      </div>
       {form && (
         <form onSubmit={guardar} className="card grid sm:grid-cols-2 gap-3">
           <input className="input" placeholder="Nombre" value={form.nombre || ''} onChange={e => set('nombre', e.target.value)} />
           <input className="input" placeholder="Usuario" value={form.usuario} onChange={e => set('usuario', e.target.value)} required />
           <input className="input" type="password" autoComplete="new-password" placeholder={form.id ? 'Nueva contraseña (opcional)' : 'Contraseña'} value={form.password || ''} onChange={e => set('password', e.target.value)} />
           <input className="input" placeholder="WhatsApp" value={form.whatsapp || ''} onChange={e => set('whatsapp', e.target.value)} />
+          <label className="sm:col-span-2 text-xs text-muted-foreground">Complejo deportivo *
+            <select className="input mt-1 text-sm" value={form.complejo_id || ''} onChange={e => set('complejo_id', e.target.value)} disabled={!varios} required>
+              {!form.complejo_id && <option value="">Elegí el complejo</option>}
+              {complejos.map(c => <option key={c.id} value={c.id}>{c.nombre}{c.ciudad ? ` · ${c.ciudad}` : ''}</option>)}
+            </select>
+            {form.id && varios && <span className="block mt-1">Si lo cambiás de complejo, los torneos que ya creó conservan su creador y quedan en su complejo original.</span>}
+          </label>
           <div className="sm:col-span-2 flex gap-2">
             <button className="btn-primary text-sm">Guardar</button>
             <button type="button" className="btn-outline text-sm" onClick={() => setForm(null)}>Cancelar</button>
@@ -140,19 +165,22 @@ function Organizadores({ svc }) {
       {error && <p className="text-sm text-red-400">{error}</p>}
       <div className="space-y-2">
         {rows?.map(o => (
-          <div key={o.id} className="card py-3 flex items-center gap-3">
-            <div className="flex-1">
-              <div className="font-medium">{o.nombre || o.usuario}</div>
-              <div className="text-xs text-muted-foreground">@{o.usuario}{o.whatsapp ? ` · ${o.whatsapp}` : ''}</div>
+          <div key={o.id} className="card py-3 flex flex-wrap items-center gap-3">
+            <div className="flex-1 min-w-0">
+              <div className="font-medium break-words">{o.nombre || o.usuario}</div>
+              <div className="text-xs text-muted-foreground break-words">@{o.usuario}{o.whatsapp ? ` · ${o.whatsapp}` : ''}</div>
+              <div className="text-xs mt-0.5">Complejo: <strong>{o.complejo?.nombre || '—'}</strong></div>
             </div>
-            <button className={o.activo ? 'badge-green' : 'badge-red'} onClick={async () => { await svc.updateOrganizador(o.id, { activo: !o.activo }); cargar(); }}>
-              {o.activo ? 'Activo' : 'Inactivo'}
-            </button>
-            <button className="p-1.5 rounded hover:bg-muted" aria-label="Editar" onClick={() => setForm({ ...o, password: '' })}><Pencil className="w-4 h-4" /></button>
-            <button className="p-1.5 rounded hover:bg-red-500/10 text-red-400" aria-label="Eliminar"
-              onClick={async () => { if (confirm(`¿Eliminar a ${o.usuario}?`)) { await svc.deleteOrganizador(o.id); cargar(); } }}>
-              <Trash2 className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button className={o.activo ? 'badge-green' : 'badge-red'} onClick={async () => { await svc.updateOrganizador(o.id, { activo: !o.activo }); cargar(); }}>
+                {o.activo ? 'Activo' : 'Inactivo'}
+              </button>
+              <button className="p-2 rounded hover:bg-muted" aria-label="Editar" onClick={() => setForm({ ...o, password: '', complejo_id: o.id_tenant })}><Pencil className="w-4 h-4" /></button>
+              <button className="p-2 rounded hover:bg-red-500/10 text-red-400" aria-label="Eliminar"
+                onClick={async () => { if (confirm(`¿Eliminar a ${o.usuario}?`)) { await svc.deleteOrganizador(o.id); cargar(); } }}>
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         ))}
         {rows?.length === 0 && <div className="card text-sm text-muted-foreground text-center py-6">Sin organizadores.</div>}

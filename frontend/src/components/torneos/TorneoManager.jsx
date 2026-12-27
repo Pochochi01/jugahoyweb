@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, Fragment, createContext, useContext } from 'react';
-import PaginaPublicaMenu from './PaginaPublicaMenu';
+import PaginaPublicaMenu, { CompartirInscripcionMenu } from './PaginaPublicaMenu';
 import {
   ArrowLeft, Settings, MapPin, Users, CalendarDays, GitBranch, BarChart2, MessageCircle,
   ImagePlus, RefreshCw, Check, X, Pencil, Send, Smartphone, Download, LayoutGrid, ArrowLeftRight,
@@ -7,6 +7,7 @@ import {
 import TorneoForm from './TorneoForm';
 import HorariosEditor from './HorariosEditor';
 import InscripcionForm from './InscripcionForm';
+import { etiquetaDni } from '../../utils/dni';
 import EstadoInscripciones from './EstadoInscripciones';
 import SorteoModal from './SorteoModal';
 import GrillaPartidos from './GrillaPartidos';
@@ -119,6 +120,7 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <CompartirInscripcionMenu torneo={torneo} />
           <PaginaPublicaMenu torneo={torneo} />
           {torneo.puede_reabrir && <button className="btn-outline text-sm" onClick={reabrir}>Reabrir torneo</button>}
           {torneo.puede_asignar_creador && <AsignarCreador svc={svc} torneo={torneo} onHecho={recargar} />}
@@ -402,7 +404,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
                 {anual && <span className="ml-2 text-xs text-primary font-semibold">{p.puntos_ranking || 0} pts ranking</span>}
               </div>
               <div className="text-xs text-muted-foreground">
-                {p.jugadores.map(j => `${j.nombre}: ${catLabel(j.categoria)} · DNI ${j.dni} · ${j.whatsapp || 'sin teléfono'}${j.email ? '' : ' · sin email'}`).join('  |  ')}
+                {p.jugadores.map(j => `${j.nombre}: ${catLabel(j.categoria)} · ${etiquetaDni(j.dni)} · ${j.whatsapp || 'sin teléfono'}${j.email ? '' : ' · sin email'}`).join('  |  ')}
               </div>
               <div className="text-xs text-muted-foreground mt-0.5">
                 Horarios: {(p.horarios_preferidos || []).map(h => `${h.fecha ? fechaCorta(h.fecha) : 'todos'} ${h.desde}-${h.hasta}`).join(', ')}

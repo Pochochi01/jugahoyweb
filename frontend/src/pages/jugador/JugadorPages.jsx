@@ -5,14 +5,14 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Trophy, User, Medal, ListOrdered, CalendarDays, LogOut, ShieldAlert, KeyRound, ChevronRight, ChevronLeft, MapPin, Swords, History, Layers } from 'lucide-react';
+import { Bell, BellOff, Trophy, User, Medal, ListOrdered, CalendarDays, LogOut, ShieldAlert, KeyRound, ChevronRight, ChevronLeft, MapPin, Swords, History, Layers, Search, UserPlus, CheckCircle2 } from 'lucide-react';
 import { jugador, jugadorAuth, jugadorPush } from '../../services/playerPortalService';
 import InstallPWA from '../../components/pwa/InstallPWA';
 import { TablaZona, ZonaGrilla, Bracket, RankingJugadores, Cronograma } from '../../components/torneos/FixtureViews';
 import { CategoriaTabs } from '../../components/torneos/CategoriasSelect';
 import { ResumenRelampago } from '../../components/torneos/FormatoRelampago';
 import { esRelampago } from '../../utils/formatoPartido';
-import { ESTADO_TORNEO, GENEROS, fechaCorta, errMsg } from '../../utils/torneos';
+import { ESTADO_TORNEO, GENEROS, CATEGORIAS, catLabel, fechaCorta, errMsg } from '../../utils/torneos';
 
 // ── Estados genéricos ─────────────────────────────────────────
 const Sk = ({ className = '' }) => <div className={`animate-pulse rounded-lg bg-muted ${className}`} />;
@@ -139,9 +139,14 @@ function Paginador({ page, limit, total, onPage }) {
 
 // ── Credenciales ──────────────────────────────────────────────
 const Centro = ({ children }) => <div className="min-h-screen bg-background flex items-center justify-center p-4">{children}</div>;
+/** Ruta a la que volver tras ingresar (p. ej. el enlace de inscripción). Solo rutas internas. */
+const volverDe = (params) => { const v = params.get('volver'); return v && /^\/(?!\/)/.test(v) ? v : null; };
+const conVolver = (ruta, volver) => (volver ? `${ruta}?volver=${encodeURIComponent(volver)}` : ruta);
 
 export function JugadorLogin() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const volver = volverDe(params);
   const [dni, setDni] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -152,7 +157,7 @@ export function JugadorLogin() {
     try {
       const r = await jugadorAuth.login(dni, password);
       localStorage.setItem('jug_token', r.token);
-      navigate(r.must_change_password ? '/jugador/cambiar-clave' : '/jugador/dashboard');
+      navigate(r.must_change_password ? conVolver('/jugador/cambiar-clave', volver) : (volver || '/jugador/dashboard'));
     } catch (err) { setError(errMsg(err)); } finally { setLoading(false); }
   };
   const recuperar = async () => {
@@ -171,6 +176,7 @@ export function JugadorLogin() {
         {olvido && <p className="text-sm text-emerald-400">{olvido}</p>}
         <button className="btn-primary w-full" disabled={loading}>{loading ? 'Ingresando…' : 'Ingresar'}</button>
         <button type="button" className="btn-ghost w-full text-sm" onClick={recuperar}>Olvidé mi contraseña</button>
+        <Link to={conVolver('/jugador/registro', volver)} className="btn-outline w-full text-sm flex items-center justify-center gap-2"><UserPlus className="w-4 h-4" /> ¿No tenés cuenta? Crear cuenta</Link>
         <InstallPWA variante="boton" />
       </form>
       <InstallPWA />
@@ -210,13 +216,57 @@ function FormClave({ titulo, conActual, onGuardar }) {
 
 export function JugadorCambiarClave() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const volver = volverDe(params);
   useEffect(() => { if (!jugadorAuth.logueado()) navigate('/jugador/login', { replace: true }); }, [navigate]);
   return <FormClave titulo="Cambiá tu contraseña" conActual onGuardar={async (a, n) => {
     const r = await jugadorAuth.cambiarClave(a, n);
     localStorage.setItem('jug_token', r.token);
-    navigate('/jugador/dashboard');
+    navigate(volver || '/jugador/dashboard');
     return '';
   }} />;
+}
+
+/** Alta de jugador: usuario = DNI y credencial inicial = DNI (temporal: cambio obligatorio al ingresar). */
+export function JugadorRegistro() {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const volver = volverDe(params);
+  const [f, setF] = useState({ dni: '', nombre: '', email: '', telefono: '', genero: '', categoria: '' });
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+  const submit = async (e) => {
+    e.preventDefault(); setError('');
+    if (!/^\d{7,9}$/.test(f.dni)) return setError('DNI inválido (7 a 9 dígitos, sin puntos).');
+    if (f.nombre.trim().length < 3) return setError('Ingresá tu nombre y apellido.');
+    if (!f.genero || !f.categoria) return setError('Indicá tu género y tu categoría.');
+    setLoading(true);
+    try {
+      const r = await jugadorAuth.registrar({ ...f, categoria: Number(f.categoria) });
+      localStorage.setItem('jug_token', r.token);
+      navigate(conVolver('/jugador/cambiar-clave', volver));
+    } catch (err) { setError(errMsg(err)); } finally { setLoading(false); }
+  };
+  return (
+    <Centro>
+      <form onSubmit={submit} className="card w-full max-w-md space-y-3">
+        <div className="flex items-center gap-2 font-bold text-lg"><UserPlus className="w-5 h-5 text-primary" /> Crear cuenta de jugador</div>
+        <p className="text-sm text-muted-foreground">Tu usuario inicial será tu DNI. La credencial inicial se establece con tu DNI y deberás cambiarla por una contraseña personal al acceder por primera vez.</p>
+        <input className="input" inputMode="numeric" placeholder="DNI *" autoComplete="username" value={f.dni} onChange={e => set('dni', e.target.value.replace(/\D/g, ''))} required />
+        <input className="input" placeholder="Nombre y apellido *" autoComplete="name" value={f.nombre} onChange={e => set('nombre', e.target.value)} required />
+        <div className="grid sm:grid-cols-2 gap-2">
+          <input className="input" type="email" placeholder="Email" autoComplete="email" value={f.email} onChange={e => set('email', e.target.value)} />
+          <input className="input" inputMode="tel" placeholder="WhatsApp (5493811234567)" autoComplete="tel" value={f.telefono} onChange={e => set('telefono', e.target.value.replace(/\D/g, ''))} />
+          <select className="input" value={f.genero} onChange={e => set('genero', e.target.value)} aria-label="Género"><option value="">Género *</option><option value="masculino">Masculino</option><option value="femenino">Femenino</option></select>
+          <select className="input" value={f.categoria} onChange={e => set('categoria', e.target.value)} aria-label="Categoría"><option value="">Categoría *</option>{CATEGORIAS.map(c => <option key={c} value={c}>{catLabel(c)}</option>)}</select>
+        </div>
+        {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+        <button className="btn-primary w-full min-h-[44px]" disabled={loading}>{loading ? 'Creando…' : 'Crear cuenta'}</button>
+        <Link to={conVolver('/jugador/login', volver)} className="btn-ghost w-full text-sm flex justify-center">Ya tengo cuenta · Ingresar</Link>
+      </form>
+    </Centro>
+  );
 }
 
 export function JugadorRecuperar() {
@@ -401,7 +451,67 @@ function ListaTorneos({ titulo, icon: Icon, tab, ayuda }) {
     </Layout>
   );
 }
-export const JugadorTorneos = () => <ListaTorneos titulo="Mis Torneos" icon={Trophy} />;
+export const JugadorTorneos = () => <MisTorneos />;
+
+// ── MIS TORNEOS: mis torneos + torneos públicos de todos los complejos (solo lectura) ──
+const ESTADOS_FILTRO = [['', 'Todos los estados'], ['activos', 'Activos'], ['inscripcion', 'Inscripción abierta'], ['zonas', 'En zonas'], ['llaves', 'En llaves'], ['finalizado', 'Finalizados']];
+function MisTorneos() {
+  const [vista, setVista] = useState('mios');
+  const [f, setF] = useState({ club_id: '', estado: '', categoria: '', q: '' });
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  useEffect(() => { const t = setTimeout(() => { setF(x => ({ ...x, q })); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
+  const params = { page, limit: 12, ...(vista === 'mios' && { participacion: 'mios' }), ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) };
+  const c = useCarga(() => jugador.explorar(params), [JSON.stringify(params)]);
+  const setFiltro = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1); };
+  const pill = (k, l) => <button key={k} type="button" onClick={() => { setVista(k); setPage(1); }} className={`px-3 min-h-[40px] rounded-lg text-sm ${vista === k ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}>{l}</button>;
+  return (
+    <Layout>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-bold flex items-center gap-2"><Trophy className="w-5 h-5 text-primary" /> MIS TORNEOS</h1>
+        <div className="inline-flex rounded-xl border border-border p-1 gap-1" role="tablist">{pill('mios', 'Mis torneos')}{pill('todos', 'Todos los torneos')}</div>
+      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <label className="relative col-span-2 lg:col-span-1"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" /><input className="input !pl-9" placeholder="Buscar por nombre" value={q} onChange={e => setQ(e.target.value)} aria-label="Buscar torneo por nombre" /></label>
+        <select className="input" value={f.club_id} onChange={e => setFiltro('club_id', e.target.value)} aria-label="Complejo">
+          <option value="">Todos los complejos</option>{(c.data?.clubes || []).map(cl => <option key={cl.id} value={cl.id}>{cl.nombre}{cl.ciudad ? ` · ${cl.ciudad}` : ''}</option>)}
+        </select>
+        <select className="input" value={f.estado} onChange={e => setFiltro('estado', e.target.value)} aria-label="Estado">{ESTADOS_FILTRO.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        <select className="input" value={f.categoria} onChange={e => setFiltro('categoria', e.target.value)} aria-label="Categoría"><option value="">Todas las categorías</option>{CATEGORIAS.map(x => <option key={x} value={x}>{catLabel(x)}</option>)}</select>
+      </div>
+      <Estado c={c} filas={4}>{(d) => d.items.length ? (
+        <>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">{d.items.map(t => <TorneoSlot key={t.id} t={t} />)}</div>
+          <Paginador page={d.page} limit={d.limit} total={d.total} onPage={setPage} />
+        </>
+      ) : <Vacio titulo="No hay torneos para mostrar" texto={vista === 'mios' ? 'Cuando te inscribas en un torneo va a aparecer acá. Mirá "Todos los torneos".' : 'Probá con otros filtros.'} />}</Estado>
+    </Layout>
+  );
+}
+
+/** Slot de torneo: participados → detalle del portal; el resto → página pública (solo lectura). */
+function TorneoSlot({ t }) {
+  const to = t.participa ? `/jugador/torneo/${t.id}` : (t.inscripcion_abierta ? `/torneos/${t.id}?tab=inscripcion` : `/torneos/${t.id}`);
+  return (
+    <Link to={to} className={`card flex flex-col gap-2 hover:border-primary/60 transition-colors ${t.participa ? 'border-primary/40' : ''}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="font-semibold leading-tight break-words min-w-0">{t.nombre}</div>
+        <EstadoBadge estado={t.estado} />
+      </div>
+      <div className="text-xs text-muted-foreground space-y-0.5">
+        {t.club && <div className="flex items-center gap-1 truncate"><MapPin className="w-3 h-3 shrink-0" /> {t.club.nombre}{t.club.ciudad ? ` · ${t.club.ciudad}` : ''}</div>}
+        <div className="flex items-center gap-1"><CalendarDays className="w-3 h-3 shrink-0" /> {fechaCorta(t.fecha_inicio)} → {fechaCorta(t.fecha_fin)}</div>
+      </div>
+      {t.categorias.length > 0 && <div className="flex flex-wrap gap-1">{t.categorias.slice(0, 6).map(c => <span key={c.clave} className="badge-neutral !text-[10px]">{c.nombre}</span>)}{t.categorias.length > 6 && <span className="text-[10px] text-muted-foreground">+{t.categorias.length - 6}</span>}</div>}
+      <div className="mt-auto pt-1 text-xs font-medium">
+        {t.participa
+          ? <span className="text-emerald-500 flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Participás</span>
+          : t.inscripcion_abierta ? <span className="text-primary flex items-center gap-1"><UserPlus className="w-3.5 h-3.5" /> Inscripción abierta</span>
+            : <span className="text-muted-foreground">Ver torneo</span>}
+      </div>
+    </Link>
+  );
+}
 export const JugadorResultados = () => <ListaTorneos titulo="Resultados" icon={Swords} tab="resultados" ayuda="Elegí un torneo para ver sus resultados." />;
 export const JugadorPosiciones = () => <ListaTorneos titulo="Posiciones" icon={ListOrdered} tab="posiciones" ayuda="Elegí un torneo para ver las posiciones." />;
 
