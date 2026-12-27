@@ -153,7 +153,7 @@ const TorneoJugadorCambio = sequelize.define('TorneoJugadorCambio', {
 const TorneoInscripcionEvento = sequelize.define('TorneoInscripcionEvento', {
   id: { type: T.INTEGER, primaryKey: true, autoIncrement: true },
   torneo_id: { type: T.INTEGER, allowNull: false }, categoria_id: T.TINYINT, genero: T.ENUM('masculino', 'femenino', 'mixto'), pareja_id: T.INTEGER,
-  accion: { type: T.ENUM('inscripcion_creada', 'inscripcion_modificada', 'inscripcion_eliminada', 'zonas_generadas', 'inscripciones_bloqueadas', 'inscripciones_reabiertas'), allowNull: false },
+  accion: { type: T.ENUM('inscripcion_creada', 'inscripcion_modificada', 'inscripcion_eliminada', 'zonas_generadas', 'inscripciones_bloqueadas', 'inscripciones_reabiertas', 'torneo_iniciado', 'torneo_sin_iniciar'), allowNull: false },
   detalle: T.JSON, motivo: T.STRING(500), usuario_id: T.INTEGER, usuario: T.STRING(150),
 }, { tableName: 'torneo_inscripcion_eventos', updatedAt: false });
 

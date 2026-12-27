@@ -554,9 +554,50 @@ async function iniciarTorneo(torneo, { usuario = {} } = {}) {
       const r = await arrancarCancha(tr, c.field_id, t);
       if (r.partido) iniciados.push(r.partido.id);
     }
+    await require('./inscripcionesService').auditar(tr, { accion: 'torneo_iniciado', detalle: { estado_anterior: 'sin_iniciar', estado_nuevo: 'iniciado', partidos_en_curso: iniciados }, usuario: { id: typeof usuario.id === 'number' ? usuario.id : null, nombre: usuario.nombre || null } }, t);
   });
   console.log(`[torneos] grilla · torneo ${torneo.id} ${yaIniciado ? 'ya estaba iniciado (sin cambios)' : `INICIADO · ${iniciados.length} partido(s) en curso`} · ${usuario.nombre || '?'}`);
   return { ok: true, ya_iniciado: yaIniciado, iniciados, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
+}
+
+/**
+ * VOLVER A "SIN INICIAR" (corrección de un inicio por error). Solo revierte lo que hizo "Iniciar torneo":
+ *  - torneos.iniciado_at / iniciado_por → NULL
+ *  - los partidos EN CURSO sin resultado (los arrancó el inicio o "Iniciar siguiente" y no se jugaron) → iniciado_at NULL
+ * No toca zonas, parejas, partidos, horarios, canchas, enfrentamientos, resultados ni clasificaciones. Los partidos
+ * jugados conservan su resultado y siguen protegidos por las validaciones de siempre (editor de enfrentamientos,
+ * resultados, intercambios): el estado del torneo no las saltea. aplicar=false → vista previa con advertencias.
+ */
+async function desiniciarTorneo(torneo, { usuario = {}, aplicar = false } = {}) {
+  const run = async (t) => {
+    const tr = await m.Torneo.findByPk(torneo.id, { transaction: t, ...(t && { lock: t.LOCK.UPDATE }) });
+    if (['cancelado', 'finalizado'].includes(tr.estado)) throw httpError(409, `El torneo está ${tr.estado}.`);
+    if (!tr.iniciado_at) return { ok: true, ya_sin_iniciar: true, en_curso: [], jugados: 0, advertencias: [] };
+    const todos = await m.TorneoPartido.findAll({ where: { torneo_id: tr.id, es_bye: false }, include: [{ model: m.TorneoResultado, as: 'resultado', required: false }], transaction: t, ...(t && { lock: t.LOCK.UPDATE }) });
+    const enCurso = todos.filter(p => p.iniciado_at && !finalizado(p) && !p.resultado);
+    const jugados = todos.filter(p => finalizado(p) || p.resultado);
+    const llaveJugada = jugados.filter(p => p.ronda !== 'zona').length;
+    const advertencias = [];
+    if (enCurso.length) advertencias.push(`${enCurso.length} partido(s) EN CURSO sin resultado vuelven a "programado" (conservan día, hora y cancha).`);
+    if (jugados.length) advertencias.push(`Hay ${jugados.length} partido(s) con resultado${llaveJugada ? ` (${llaveJugada} de llave)` : ''}: se conservan y siguen protegidos; solo se podrán corregir los enfrentamientos que todavía no se disputaron.`);
+    const resumen = {
+      estado_anterior: 'iniciado', estado_nuevo: 'sin_iniciar', iniciado_at: tr.iniciado_at, iniciado_por: tr.iniciado_por,
+      en_curso: enCurso.map(p => ({ id: p.id, ronda: p.ronda, orden: p.orden, field_id: p.field_id, fecha: p.fecha, hora: h5(p.hora) })),
+      jugados: jugados.length, advertencias,
+    };
+    if (!aplicar) return { vista_previa: true, ...resumen };
+    await tr.update({ iniciado_at: null, iniciado_por: null }, { transaction: t });
+    if (enCurso.length) await m.TorneoPartido.update({ iniciado_at: null }, { where: { id: enCurso.map(p => p.id), estado: { [Op.notIn]: FINALES } }, transaction: t });
+    await require('./inscripcionesService').auditar(tr, {
+      accion: 'torneo_sin_iniciar',
+      detalle: { estado_anterior: 'iniciado', estado_nuevo: 'sin_iniciar', iniciado_at: resumen.iniciado_at, iniciado_por: resumen.iniciado_por, partidos_en_curso_revertidos: enCurso.map(p => p.id), partidos_con_resultado: jugados.length },
+      usuario: { id: typeof usuario.id === 'number' ? usuario.id : null, nombre: usuario.nombre || null },   // organizador: id no numérico
+    }, t);
+    return { ok: true, ...resumen };
+  };
+  const r = aplicar ? await m.sequelize.transaction(run) : await run(null);
+  if (aplicar && !r.ya_sin_iniciar) console.log(`[torneos] torneo ${torneo.id} · vuelto a SIN INICIAR · ${r.en_curso.length} partido(s) en curso revertidos · ${r.jugados} con resultado conservados · por ${usuario.nombre || usuario.id || '?'}`);
+  return r;
 }
 
 /** Cancha libre → iniciar su siguiente partido habilitado (acción explícita y autorizada). */
@@ -575,4 +616,4 @@ async function iniciarSiguiente(torneo, fieldId, { usuario = {} } = {}) {
   return { ok: true, iniciado: r.partido.id, grilla: await grilla(await m.Torneo.findByPk(torneo.id)) };
 }
 
-module.exports = { grilla, grillaPublica, intercambiar, mover, optimizar, iniciarTorneo, iniciarSiguiente, arrancarCancha };
+module.exports = { grilla, grillaPublica, intercambiar, mover, optimizar, iniciarTorneo, desiniciarTorneo, iniciarSiguiente, arrancarCancha };

@@ -501,6 +501,7 @@ async function grillaOptimizar(req, res) { try { res.json(await grillaSvc.optimi
 async function trasladarParejaZona(req, res) { try { res.json(await require('../services/torneos/zonasIntercambio').trasladarPareja(req.torneo, req.body || {}, { usuario: autor(req), aplicar: req.body?.aplicar === true })); } catch (err) { send(res, err); } }
 async function intercambiarParejasZona(req, res) { try { res.json(await require('../services/torneos/zonasIntercambio').intercambiarParejas(req.torneo, req.body || {}, { usuario: autor(req) })); } catch (err) { send(res, err); } }
 /** POST /torneos/:torneoId/iniciar */
+async function desiniciarTorneo(req, res) { try { res.json(await grillaSvc.desiniciarTorneo(req.torneo, { usuario: actorNombre(req), aplicar: req.body?.aplicar === true })); } catch (err) { send(res, err); } }
 async function iniciarTorneo(req, res) { try { res.json(await grillaSvc.iniciarTorneo(req.torneo, { usuario: autor(req) })); } catch (err) { send(res, err); } }
 /** POST /torneos/:torneoId/grilla/canchas/:fieldId/siguiente */
 async function iniciarSiguiente(req, res) { try { res.json(await grillaSvc.iniciarSiguiente(req.torneo, req.params.fieldId, { usuario: autor(req) })); } catch (err) { send(res, err); } }
@@ -594,7 +595,7 @@ async function reprogramar(req, res) {
 
 module.exports = {
   conCategorias, modificarPuntaje, historialPuntajes, previewZonas, historialZonas, historialPartido, inicioLlave, programarPrevista,
-  list, get, create, update, remove, cambiarEstado, subirImagen, enfrentamientosZona, cambiarDuracion,
+  list, get, create, update, remove, cambiarEstado, subirImagen, enfrentamientosZona, cambiarDuracion, desiniciarTorneo,
   getCanchas, setCanchas, getSlots,
   generarZonas, borrarLlave, generarLlave, fixture, ranking, reprogramar, desempateZona,
   grilla, grillaIntercambiar, grillaMover, grillaOptimizar, intercambiarParejasZona, trasladarParejaZona, reabrir, asignarCreador, candidatosCreador, iniciarTorneo, iniciarSiguiente,

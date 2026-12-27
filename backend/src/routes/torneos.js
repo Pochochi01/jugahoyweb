@@ -189,6 +189,7 @@ club.post('/torneos/:torneoId/grilla/intercambiar',                 loadTorneo, 
 club.post('/torneos/:torneoId/grilla/mover',                        loadTorneo, puede('tournament.match.reschedule'), torneos.grillaMover);
 club.post('/torneos/:torneoId/grilla/optimizar',                    loadTorneo, puede('tournament.match.reschedule'), torneos.grillaOptimizar);
 club.post('/torneos/:torneoId/iniciar',                             loadTorneo, puede('tournament.play.manage'), torneos.iniciarTorneo);
+club.post('/torneos/:torneoId/desiniciar',                          loadTorneo, puede('tournament.play.manage'), torneos.desiniciarTorneo);   // volver a "Sin iniciar" (conserva todo; aplicar=false: vista previa)
 club.post('/torneos/:torneoId/grilla/canchas/:fieldId/siguiente',   loadTorneo, puede('tournament.play.manage'), torneos.iniciarSiguiente);
 
 // Editar plantel de una inscripción (pareja)

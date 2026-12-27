@@ -10,6 +10,8 @@ const ACCION = {
   zonas_generadas: 'Zonas generadas',
   inscripciones_bloqueadas: 'Inscripciones bloqueadas',
   inscripciones_reabiertas: 'Inscripciones reabiertas',
+  torneo_iniciado: 'Torneo iniciado',
+  torneo_sin_iniciar: 'Torneo vuelto a Sin iniciar',
 };
 const fechaHora = (f) => new Date(f).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 

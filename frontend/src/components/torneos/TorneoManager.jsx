@@ -17,7 +17,7 @@ import TelefonoEntidad from '../TelefonoEntidad';
 import CompartirMensaje from '../CompartirMensaje';
 import { TablaZona, PartidoRow, ZonaGrilla, Bracket, RankingJugadores, Cronograma, imprimirFixture } from './FixtureViews';
 import { CategoriaTabs } from './CategoriasSelect';
-import ReprogramarModal from './ReprogramarModal';
+import ReprogramarModal, { ModalTorneo } from './ReprogramarModal';
 import ResultadoModal from './ResultadoModal';
 import { useAuth } from '../../context/AuthContext';
 import PlantelModal from './PlantelModal';
@@ -164,7 +164,7 @@ export default function TorneoManager({ svc, torneoId, onBack, admin = true }) {
       {porCategoria && !torneo.categorias.length && <Aviso>Todas las categorías tienen menos de 3 inscripciones: activá "Mostrar categorías con menos de 3 inscripciones" para verlas.</Aviso>}
 
       <SoloLectura.Provider value={soloLectura}>
-      {seccionVista === 'datos'         && <DatosSeccion svc={svc} torneo={completo} onSaved={setTorneo} />}
+      {seccionVista === 'datos'         && <DatosSeccion svc={svc} torneo={completo} onSaved={setTorneo} puedeJugar={permisosEf['tournament.play.manage'] === true} onRecargar={recargar} />}
       {seccionVista === 'canchas'       && <CanchasSeccion svc={svc} torneo={completo} />}
       {seccionVista === 'inscripciones' && <InscripcionesSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} permisos={permisosEf} />}
       {seccionVista === 'fixture'       && categoria && <PartidosSeccion key={categoria} svc={svc} torneo={torneo} categoria={categoria} onChange={recargar} permisos={permisosEf} />}
@@ -214,7 +214,7 @@ function AsignarCreador({ svc, torneo, onHecho }) {
   );
 }
 
-function DatosSeccion({ svc, torneo, onSaved }) {
+function DatosSeccion({ svc, torneo, onSaved, puedeJugar = false, onRecargar }) {
   const [subiendo, setSubiendo] = useState(false);
   const [guardado, setGuardado] = useState('');
   const subir = async (e) => {
@@ -234,7 +234,11 @@ function DatosSeccion({ svc, torneo, onSaved }) {
           setTimeout(() => setGuardado(''), 6000);
         }} />
       <div className="space-y-5 min-w-0">
-      {torneo.puede_modificar !== false && ['zonas', 'llaves'].includes(torneo.estado) && (
+      {['zonas', 'llaves'].includes(torneo.estado) && (
+        <EstadoJuegoPanel svc={svc} torneo={torneo} puede={puedeJugar && torneo.puede_modificar !== false}
+          onCambio={async (m) => { await onRecargar?.(); setGuardado(m); setTimeout(() => setGuardado(''), 8000); }} />
+      )}
+      {torneo.puede_modificar !== false && ['zonas', 'llaves'].includes(torneo.estado) && !torneo.iniciado_at && (
         <DuracionPanel svc={svc} torneo={torneo} onGuardado={(r) => { onSaved({ ...torneo, duracion_partido: r.duracion_nueva }); setGuardado(`Duración actualizada: ${r.duracion_anterior} → ${r.duracion_nueva} min · ${r.cambios.length} partido(s) reprogramados.`); setTimeout(() => setGuardado(''), 6000); }} />
       )}
       <div className="card space-y-3 h-fit">
@@ -1186,6 +1190,57 @@ function DuracionPanel({ svc, torneo, onGuardado }) {
         </div>
       )}
       {error && <p className="text-xs text-red-400">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * ESTADO DEL TORNEO (Datos): Iniciado / Sin iniciar. "Volver a Sin iniciar" revierte solo la marca de inicio y los
+ * partidos EN CURSO sin resultado (todo lo demás se conserva). Volver a iniciar = el "INICIAR TORNEO" de siempre.
+ */
+function EstadoJuegoPanel({ svc, torneo, puede, onCambio }) {
+  const [previa, setPrevia] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const iniciado = Boolean(torneo.iniciado_at);
+  const pedir = async () => {
+    setBusy(true); setError('');
+    try { setPrevia(await svc.desiniciarTorneo(torneo.id, {})); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  const confirmar = async () => {
+    setBusy(true); setError('');
+    try {
+      const r = await svc.desiniciarTorneo(torneo.id, { aplicar: true });
+      setPrevia(null);
+      onCambio(`El torneo volvió a "Sin iniciar". Se conservaron parejas, zonas, partidos, horarios y resultados${r.en_curso?.length ? ` (${r.en_curso.length} partido(s) en curso volvieron a programados)` : ''}. Ya podés corregir los enfrentamientos no disputados.`);
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  const reiniciar = async () => {
+    setBusy(true); setError('');
+    try { const r = await svc.iniciarTorneo(torneo.id); onCambio(r.ya_iniciado ? 'El torneo ya estaba iniciado.' : `Torneo iniciado nuevamente: ${r.iniciados.length} partido(s) EN CURSO. No se regeneró nada.`); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card space-y-3 h-fit">
+      <div className="font-semibold text-sm">Estado del torneo</div>
+      <p className="text-sm">Estado actual: <span className={iniciado ? 'badge-green' : 'badge-yellow'}>{iniciado ? 'INICIADO' : 'SIN INICIAR'}</span></p>
+      {iniciado && torneo.iniciado_por && <p className="text-[11px] text-muted-foreground">Iniciado por {torneo.iniciado_por} · {new Date(torneo.iniciado_at).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</p>}
+      {puede && iniciado && <button type="button" className="btn-outline w-full min-h-[44px]" disabled={busy} onClick={pedir}>Volver a Sin iniciar</button>}
+      {puede && !iniciado && <button type="button" className="btn-primary w-full min-h-[44px]" disabled={busy} onClick={reiniciar}>Iniciar torneo</button>}
+      {!puede && <p className="text-[11px] text-muted-foreground">No tenés permiso para cambiar el estado de juego.</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
+      {previa && (
+        <ModalTorneo titulo="Volver a Sin iniciar" onClose={() => setPrevia(null)}>
+          <div className="space-y-3 text-sm">
+            <p>¿Deseas volver este torneo al estado <strong>Sin iniciar</strong>?</p>
+            <p className="text-muted-foreground">Esta acción conservará las parejas, zonas, partidos, horarios y demás datos existentes. Podrás corregir los enfrentamientos que todavía no hayan sido disputados.</p>
+            {previa.advertencias?.map((a, i) => <p key={i} className="text-amber-500 text-xs">⚠️ {a}</p>)}
+            <div className="flex flex-wrap gap-2 justify-end">
+              <button type="button" className="btn-outline min-h-[44px]" onClick={() => setPrevia(null)}>Cancelar</button>
+              <button type="button" className="btn-primary min-h-[44px]" disabled={busy} onClick={confirmar}>{busy ? 'Guardando…' : 'Confirmar cambio'}</button>
+            </div>
+          </div>
+        </ModalTorneo>
+      )}
     </div>
   );
 }

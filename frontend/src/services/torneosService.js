@@ -137,6 +137,7 @@ export function torneosStaff(client, cid) {
     grillaMover:       (tid, d)       => client.post(`${t(tid)}/grilla/mover`, d),        // a un slot vacío
     grillaOptimizar:   (tid, aplicar) => client.post(`${t(tid)}/grilla/optimizar`, { aplicar }),   // aplicar=false: vista previa
     iniciarTorneo:     (tid)          => client.post(`${t(tid)}/iniciar`),
+    desiniciarTorneo:  (tid, d)       => client.post(`${t(tid)}/desiniciar`, d),   // volver a "Sin iniciar" ({ aplicar })
     iniciarSiguiente:  (tid, fieldId) => client.post(`${t(tid)}/grilla/canchas/${fieldId}/siguiente`),
     // Editar plantel de una inscripción (pareja)
     plantel:          (tid, pid)         => client.get(`${t(tid)}/parejas/${pid}/jugadores`),
