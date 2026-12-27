@@ -1592,6 +1592,8 @@ async function historialPartido(torneo, partidoId) {
 }
 
 // ── Vista completa ────────────────────────────────────────────
+const tc_llaveEditable = (tc) => !tc || tc.estado === 'llaves';
+
 async function fixture(torneo, { publico = true, categoria_id } = {}) {
   const todas = await categoriasDe(torneo);
   // Visibilidad (< 3 inscripciones con inscripciones cerradas): lo público no ve esas divisiones
@@ -1639,7 +1641,7 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
     es_bye: p.es_bye, estado: p.estado, fuera_preferencia: p.fuera_preferencia,
     compensatorio: Boolean(p.compensatorio), puntua_pareja1: p.puntua_pareja1 !== false, puntua_pareja2: p.puntua_pareja2 !== false,
     fecha: p.fecha, hora: p.hora, field_id: p.field_id, cancha: canchaLabel(p.field),
-    siguiente_partido_id: p.siguiente_partido_id,
+    siguiente_partido_id: p.siguiente_partido_id, siguiente_slot: p.siguiente_slot ?? null,
     siguiente: p.ronda !== 'zona' && p.siguiente_partido_id && porId.has(p.siguiente_partido_id)
       ? `${brackets.nombreRonda(regla, porId.get(p.siguiente_partido_id).ronda)} ${porId.get(p.siguiente_partido_id).orden}` : null,
     ultima_modificacion: ultimas.get(p.id) || null,
@@ -1677,6 +1679,8 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
       ...(!publico && { zona4: require('./zonaEnfrentamientos').vista(torneo, { enfrentamientos: z.enfrentamientos }, partidos.filter(p => p.zona_id === z.zona_id), z.tabla.map(r => ({ id: r.pareja_id, numero_zona: r.numero_zona }))) }),
     })),
     llave,
+    // "Editar llave": primera ronda real, partidos bloqueados y versión (token de concurrencia) — solo panel
+    ...(!publico && llave.length && tc_llaveEditable(elegida) && { llave_edicion: require('./llaveIntercambio').vista(partidos) }),
     campeon: llave.find(r => r.ronda === 'final')?.partidos[0]?.resultado?.ganador_id ?? null,
   };
 }

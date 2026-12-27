@@ -171,6 +171,7 @@ club.put ('/torneos/:torneoId/zonas/:zonaId/enfrentamientos', loadTorneo, torneo
 club.post('/torneos/:torneoId/duracion',                loadTorneo, puede('tournament.match.reschedule'), torneos.cambiarDuracion);   // antes del inicio: reprograma horarios (aplicar=false: vista previa)
 club.put ('/torneos/:torneoId/zonas/:zonaId/desempate', requireClubAdmin, loadTorneo, torneos.desempateZona);   // Zona Única: sorteo manual (administrador)
 club.post('/torneos/:torneoId/llave/generar',           loadTorneo, torneos.generarLlave);
+club.post('/torneos/:torneoId/llave/reorganizar',       loadTorneo, torneos.reorganizarLlave);   // "Editar llave": intercambio de parejas en la primera ronda (mismo permiso que generar la llave)
 club.delete('/torneos/:torneoId/categorias/:categoriaId/llave', soloAdminGeneral, loadTorneo, torneos.borrarLlave);   // solo Administrador General
 club.put ('/torneos/:torneoId/categorias/:categoriaId/llave-inicio', loadTorneo, torneos.inicioLlave);   // día y hora de inicio de la llave
 club.put ('/torneos/:torneoId/categorias/:categoriaId/llave-prevista/:clave', loadTorneo, puede('tournament.match.reschedule'), torneos.programarPrevista);   // fijar horario en la llave de referencia

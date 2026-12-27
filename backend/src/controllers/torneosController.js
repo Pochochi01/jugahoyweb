@@ -499,6 +499,8 @@ async function grillaOptimizar(req, res) { try { res.json(await grillaSvc.optimi
 /** POST /torneos/:torneoId/zonas/intercambiar-parejas { pareja_a, pareja_b } — misma división, zonas distintas */
 /** POST /torneos/:torneoId/zonas/trasladar-pareja { pareja_id, zona_destino_id, zona_origen_id?, aplicar } — aplicar=false: vista previa */
 async function trasladarParejaZona(req, res) { try { res.json(await require('../services/torneos/zonasIntercambio').trasladarPareja(req.torneo, req.body || {}, { usuario: autor(req), aplicar: req.body?.aplicar === true })); } catch (err) { send(res, err); } }
+/** POST /torneos/:torneoId/llave/reorganizar { version, partidos: [{ id, pareja1_id, pareja2_id }] } */
+async function reorganizarLlave(req, res) { try { res.json(await require('../services/torneos/llaveIntercambio').reorganizar(req.torneo, req.body || {}, { usuario: autor(req) })); } catch (err) { send(res, err); } }
 async function intercambiarParejasZona(req, res) { try { res.json(await require('../services/torneos/zonasIntercambio').intercambiarParejas(req.torneo, req.body || {}, { usuario: autor(req) })); } catch (err) { send(res, err); } }
 /** POST /torneos/:torneoId/iniciar */
 async function desiniciarTorneo(req, res) { try { res.json(await grillaSvc.desiniciarTorneo(req.torneo, { usuario: actorNombre(req), aplicar: req.body?.aplicar === true })); } catch (err) { send(res, err); } }
@@ -598,5 +600,5 @@ module.exports = {
   list, get, create, update, remove, cambiarEstado, subirImagen, enfrentamientosZona, cambiarDuracion, desiniciarTorneo,
   getCanchas, setCanchas, getSlots,
   generarZonas, borrarLlave, generarLlave, fixture, ranking, reprogramar, desempateZona,
-  grilla, grillaIntercambiar, grillaMover, grillaOptimizar, intercambiarParejasZona, trasladarParejaZona, reabrir, asignarCreador, candidatosCreador, iniciarTorneo, iniciarSiguiente,
+  grilla, grillaIntercambiar, grillaMover, grillaOptimizar, intercambiarParejasZona, trasladarParejaZona, reorganizarLlave, reabrir, asignarCreador, candidatosCreador, iniciarTorneo, iniciarSiguiente,
 };

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, Fragment, createContext, useContext }
 import PaginaPublicaMenu, { CompartirInscripcionMenu } from './PaginaPublicaMenu';
 import {
   ArrowLeft, Settings, MapPin, Users, CalendarDays, GitBranch, BarChart2, MessageCircle,
-  ImagePlus, RefreshCw, Check, X, Pencil, Send, Smartphone, Download, LayoutGrid, ArrowLeftRight,
+  ImagePlus, RefreshCw, Check, X, Pencil, Send, Smartphone, Download, LayoutGrid, ArrowLeftRight, Shuffle,
 } from 'lucide-react';
 import TorneoForm from './TorneoForm';
 import HorariosEditor from './HorariosEditor';
@@ -727,14 +727,16 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   const [fx, setFx] = useState(null);
   const [msg, setMsg] = useState({});
   const [empate, setEmpate] = useState(null);
+  const [edit, setEdit] = useState(null);   // "Editar llave": { version, ronda, actual: {id: [pareja1, pareja2]}, sel }
+  const [guardandoEdit, setGuardandoEdit] = useState(false);
   const cargar = useCallback(() => svc.fixture(torneo.id, categoria).then(setFx).catch(() => {}), [svc, torneo.id, categoria]);
   useEffect(() => { cargar(); }, [cargar, torneo.estado]);
   // Actualización automática (resultados cargados desde otro dispositivo) mientras se juega
   useEffect(() => {
     if (!['zonas', 'llaves'].includes(torneo.estado)) return undefined;
-    const t = setInterval(() => { if (!document.hidden && !reprogramando) cargar(); }, 30000);
+    const t = setInterval(() => { if (!document.hidden && !reprogramando && !edit) cargar(); }, 30000);
     return () => clearInterval(t);
-  }, [cargar, torneo.estado, reprogramando]);
+  }, [cargar, torneo.estado, reprogramando, edit]);
   if (!fx) return <Loader />;
 
   const generar = async (forzar, ordenTerceros = null) => {
@@ -750,6 +752,60 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
       setMsg({ error: errMsg(e) });
     }
   };
+  // ── Editar llave: intercambio de parejas de la primera ronda (se guarda todo junto) ──
+  const ed = fx.llave_edicion;
+  const primera = ed ? (fx.llave.find(r => r.ronda === ed.ronda)?.partidos || []) : [];
+  const puedeEditarLlave = !soloLectura && ed?.editable && !['finalizado', 'cancelado'].includes(torneo.estado);
+  const editarLlave = () => {
+    setMsg({});
+    setEdit({ version: ed.version, ronda: ed.ronda, sel: null, actual: Object.fromEntries(primera.map(p => [p.id, [p.pareja1 || null, p.pareja2 || null]])) });
+  };
+  const elegirPareja = (p, l) => setEdit(e => {
+    if (!e.sel) return { ...e, sel: { id: p.id, l } };
+    if (e.sel.id === p.id && e.sel.l === l) return { ...e, sel: null };
+    const actual = Object.fromEntries(Object.entries(e.actual).map(([k, v]) => [k, [...v]]));
+    const a = actual[e.sel.id][e.sel.l - 1];
+    actual[e.sel.id][e.sel.l - 1] = actual[p.id][l - 1];
+    actual[p.id][l - 1] = a;
+    return { ...e, actual, sel: null };
+  });
+  const cambiados = new Set();
+  const partidosCambiados = [];
+  if (edit) {
+    for (const p of primera) {
+      const [a, b] = edit.actual[p.id] || [];
+      const c1 = (a?.id ?? null) !== (p.pareja1?.id ?? null), c2 = (b?.id ?? null) !== (p.pareja2?.id ?? null);
+      if (c1) cambiados.add(`${p.id}:1`);
+      if (c2) cambiados.add(`${p.id}:2`);
+      if (c1 || c2) partidosCambiados.push({ id: p.id, pareja1_id: a?.id ?? null, pareja2_id: b?.id ?? null });
+    }
+  }
+  // Vista con los cambios pendientes (la pareja de un BYE también se ve en su lugar de la ronda siguiente)
+  const llaveVista = !edit ? fx.llave : fx.llave.map(r => ({
+    ...r,
+    partidos: r.partidos.map(p => {
+      if (r.ronda === edit.ronda) { const [a, b] = edit.actual[p.id] || [p.pareja1, p.pareja2]; return { ...p, pareja1: a, pareja2: b }; }
+      const bye = primera.find(x => x.es_bye && x.siguiente_partido_id === p.id && cambiados.has(`${x.id}:${x.pareja1 ? 1 : 2}`));
+      if (!bye) return p;
+      const [a, b] = edit.actual[bye.id];
+      return { ...p, [`pareja${bye.siguiente_slot}`]: a || b };
+    }),
+  }));
+  const guardarLlave = async () => {
+    if (!partidosCambiados.length) return setMsg({ error: 'No hiciste ningún intercambio.' });
+    if (!window.confirm(`¿Guardar la nueva distribución de ${fx.llave.find(r => r.ronda === edit.ronda)?.nombre || edit.ronda}?\n\n${partidosCambiados.length} partido(s) cambian de pareja. Día, hora y cancha se conservan.`)) return;
+    setGuardandoEdit(true); setMsg({});
+    try {
+      const r = await svc.reorganizarLlave(torneo.id, { version: edit.version, partidos: partidosCambiados });
+      setEdit(null);
+      setMsg({ ok: `Llave actualizada: ${r.reorganizacion.partidos_actualizados} partido(s) con parejas nuevas.` });
+      await cargar(); onChange();
+    } catch (e) {
+      if (e?.codigo === 'CONFLICTO') { setEdit(null); cargar(); }
+      setMsg({ error: errMsg(e) });
+    } finally { setGuardandoEdit(false); }
+  };
+
   const zonasCompletas = fx.zonas.length > 0 && fx.zonas.every(z => z.completa);
   const tc = fx.categorias?.find(c => claveDivision(c) === fx.division);
   const estadoCat = tc?.estado;
@@ -792,8 +848,30 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
         </div>
       )}
       <Aviso>{msg.error}</Aviso><Aviso tipo="ok">{msg.ok}</Aviso>
-      <Bracket llave={fx.llave} campeonId={fx.campeon} prevista={fx.llave_prevista}
-        onReprogramar={permisos['tournament.match.reschedule'] !== false && !['finalizado', 'cancelado'].includes(torneo.estado) ? setReprogramando : undefined} />
+      {puedeEditarLlave && !edit && (
+        <div className="flex justify-end">
+          <button type="button" className="btn-outline text-sm flex items-center gap-1.5" onClick={editarLlave}><Shuffle className="w-4 h-4" /> Editar llave</button>
+        </div>
+      )}
+      {edit && (
+        <div className="card border-primary/60 bg-primary/5 space-y-3 sticky top-2 z-10">
+          <div className="text-sm">
+            <strong className="text-primary">Modo edición</strong> · {fx.llave.find(r => r.ronda === edit.ronda)?.nombre || edit.ronda}:
+            {edit.sel ? ' tocá otra pareja de esta ronda para intercambiarlas (o la misma para deseleccionar).' : ' tocá una pareja y después otra para intercambiar sus lugares.'}
+            <span className="block text-xs text-muted-foreground mt-1">Las rondas siguientes no se editan. Día, hora y cancha de cada partido se conservan.</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`text-xs flex-1 ${partidosCambiados.length ? 'text-amber-400 font-medium' : 'text-muted-foreground'}`}>
+              {partidosCambiados.length ? `${partidosCambiados.length} partido(s) con cambios sin guardar` : 'Sin cambios'}
+            </span>
+            <button type="button" className="btn-ghost text-sm" disabled={guardandoEdit} onClick={() => { setEdit(null); setMsg({}); }}>Cancelar edición</button>
+            <button type="button" className="btn-primary text-sm" disabled={guardandoEdit || !partidosCambiados.length} onClick={guardarLlave}>{guardandoEdit ? 'Guardando…' : 'Guardar cambios'}</button>
+          </div>
+        </div>
+      )}
+      <Bracket llave={llaveVista} campeonId={fx.campeon} prevista={fx.llave_prevista}
+        edicion={edit ? { ronda: edit.ronda, seleccion: edit.sel, cambiados, bloqueados: ed?.bloqueados || {}, onElegir: elegirPareja } : undefined}
+        onReprogramar={!edit && permisos['tournament.match.reschedule'] !== false && !['finalizado', 'cancelado'].includes(torneo.estado) ? setReprogramando : undefined} />
       {reprogramando && (
         <ReprogramarModal svc={svc} torneo={torneo} partido={reprogramando} permisos={permisos} categoria={fx.division}
           partidos={[...fx.zonas.flatMap(z => z.partidos), ...fx.llave.flatMap(r => r.partidos), ...(fx.llave_prevista?.rondas || []).flatMap(r => r.partidos).filter(p => p.fecha)]}

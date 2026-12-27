@@ -478,7 +478,11 @@ function useZoomLlave() {
   return { zoom: ZOOMS[i], controles };
 }
 
-export function Bracket({ llave, campeonId, prevista, onReprogramar }) {
+/**
+ * `edicion` (panel, "Editar llave"): { ronda, seleccion: {id, l} | null, cambiados: Set('id:l'), bloqueados: {id: motivo}, onElegir(p, l) }.
+ * Solo los lugares con pareja de la primera ronda son seleccionables (pulsación / clic, sin arrastrar).
+ */
+export function Bracket({ llave, campeonId, prevista, onReprogramar, edicion }) {
   const { zoom, controles } = useZoomLlave();
   // Sin llave generada: cuadro de referencia por zonas ("1° Zona A vs 2° Zona C")
   if (!llave?.length && prevista?.rondas?.length) return <BracketReferencia prevista={prevista} onReprogramar={onReprogramar} />;
@@ -501,7 +505,7 @@ export function Bracket({ llave, campeonId, prevista, onReprogramar }) {
       <div className="overflow-x-auto pb-2 -mx-1 px-1 overscroll-x-contain" style={{ WebkitOverflowScrolling: 'touch' }}>
         <div className="flex gap-4 min-w-max" style={{ zoom }}>
           {llave.map(r => (
-            <div key={r.ronda} className="w-64 flex flex-col">
+            <div key={r.ronda} className={`w-64 flex flex-col ${edicion && r.ronda !== edicion.ronda ? 'opacity-50' : ''}`}>
               <div className="text-xs font-semibold text-muted-foreground uppercase mb-2">{r.nombre || RONDA_LABEL[r.ronda]}</div>
               <div className="flex flex-col justify-around flex-1 gap-3">
                 {r.partidos.map(p => {
@@ -512,12 +516,18 @@ export function Bracket({ llave, campeonId, prevista, onReprogramar }) {
                       {[1, 2].map(l => {
                         const par = p[`pareja${l}`];
                         const win = p.resultado?.ganador_id && par?.id === p.resultado.ganador_id;
+                        const editable = edicion && r.ronda === edicion.ronda && par && !edicion.bloqueados?.[p.id];
+                        const elegida = editable && edicion.seleccion?.id === p.id && edicion.seleccion?.l === l;
+                        const movida = edicion?.cambiados?.has(`${p.id}:${l}`);
+                        const Tag = editable ? 'button' : 'div';
                         return (
-                          <div key={l} className={`px-2.5 py-1.5 flex justify-between gap-2 ${l === 2 ? 'border-t border-border' : ''} ${win ? (ganadorFinal ? 'text-yellow-400 font-semibold' : 'text-primary font-semibold') : ''}`}>
+                          <Tag key={l} {...(editable && { type: 'button', onClick: () => edicion.onElegir(p, l), 'aria-pressed': elegida, title: elegida ? 'Seleccionada: tocá otra pareja para intercambiar' : 'Tocá para seleccionar' })}
+                            className={`w-full text-left px-2.5 py-1.5 flex justify-between gap-2 ${l === 2 ? 'border-t border-border' : ''} ${win ? (ganadorFinal ? 'text-yellow-400 font-semibold' : 'text-primary font-semibold') : ''} ${editable ? 'cursor-pointer min-h-[2.5rem] hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors' : ''} ${elegida ? '!bg-primary/25 ring-2 ring-inset ring-primary' : movida ? 'bg-amber-500/15' : ''}`}>
                             <span className="min-w-0">
                               <span className="flex items-center gap-1"><span className="truncate">{par?.nombre || (p.es_bye ? 'BYE' : <span className="italic text-muted-foreground">A definir</span>)}</span>{win && ganadorFinal && <Trophy className="w-3 h-3 shrink-0" aria-label="Campeón" />}</span>
                               {par?.referencia && <span className="block text-[10px] font-normal text-muted-foreground">({par.referencia})</span>}
                               {p.es_bye && par && <span className="block text-[10px] font-medium text-primary">Pasa directo</span>}
+                              {movida && <span className="block text-[10px] font-medium text-amber-400">Cambio sin guardar</span>}
                             </span>
                             <span className="font-mono shrink-0">
                               {(p.resultado?.sets || []).map((s, i) => {
@@ -525,9 +535,12 @@ export function Bracket({ llave, campeonId, prevista, onReprogramar }) {
                                 return <span key={i} className="ml-1">{s[l - 1]}{tb && <sup className="text-[8px]">{tb[l - 1]}</sup>}</span>;
                               })}
                             </span>
-                          </div>
+                          </Tag>
                         );
                       })}
+                      {edicion && r.ronda === edicion.ronda && edicion.bloqueados?.[p.id] && (
+                        <div className="px-2.5 py-1 text-[10px] text-amber-400 border-t border-border">Bloqueado: {edicion.bloqueados[p.id]}</div>
+                      )}
                       {!p.es_bye && (
                         <div className="px-2.5 py-1 text-[10px] text-muted-foreground border-t border-border flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           {esWalkover(p) ? <span className="badge badge-yellow !text-[9px] font-semibold">W.O.</span>

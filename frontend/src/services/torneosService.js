@@ -106,6 +106,7 @@ export function torneosStaff(client, cid) {
     intercambiarParejasZona: (tid, d) => client.post(`${t(tid)}/zonas/intercambiar-parejas`, d),   // { pareja_a, pareja_b }
     trasladarParejaZona: (tid, d) => client.post(`${t(tid)}/zonas/trasladar-pareja`, d),           // { pareja_id, zona_origen_id, zona_destino_id, aplicar }
     generarLlave:  (tid, d)    => client.post(`${t(tid)}/llave/generar`, d),
+    reorganizarLlave: (tid, d) => client.post(`${t(tid)}/llave/reorganizar`, d),   // "Editar llave": { version, partidos }
     // Zonas de 4: armado clásico / personalizado ({ modo, partido1, partido2, aplicar })
     enfrentamientosZona: (tid, zonaId, d) => client.put(`${t(tid)}/zonas/${zonaId}/enfrentamientos`, d),
     // Duración de los partidos antes del inicio ({ duracion_partido, aplicar }: vista previa / reprograma)
