@@ -31,6 +31,7 @@ const rk = require('./rankingService');
 const fx = require('./fixtureService');
 const notifier = require('./torneoNotifier');
 const brackets = require('../brackets/bracketService');
+const clasif = require('./clasificacion');
 const { validarLlave } = brackets;
 const { validateResult } = require('./resultValidation');
 const fmt = require('./formatoPartido');
@@ -922,7 +923,43 @@ async function borrarLlave(torneo, categoriaId, { usuario = {} } = {}) {
   return { categoria_id: cat, genero: tc.genero, partidos_borrados: partidos, resultados_borrados: jugados };
 }
 
-async function generarLlave(torneo, { categoria_id, forzar = false, notificar = true } = {}) {
+/**
+ * Terceros que clasifican según torneos.clasificacion (null si la config no suma adicionales).
+ * Empate absoluto en el corte: se resuelve con `ordenTerceros` (desempate manual autorizado, queda registrado
+ * en torneos.clasificacion.desempates) o se corta con 409 EMPATE_TERCEROS.
+ */
+async function seleccionTerceros(torneo, tc, zonas, { ordenTerceros = null, usuario = {} } = {}) {
+  const K = Number(torneo.clasifican_por_zona);
+  const clave = dv.claveDe(tc);
+  if (!clasif.normalizar(torneo.clasificacion)) return null;
+  let sel = clasif.seleccionar(zonas, K, torneo.clasificacion, clave);
+  if (sel.empate && Array.isArray(ordenTerceros) && ordenTerceros.length) {
+    const ids = new Set(sel.empate.map(r => r.pareja_id));
+    const orden = ordenTerceros.map(Number).filter(id => ids.has(id));
+    if (orden.length !== ids.size) throw httpError(400, 'El desempate tiene que ordenar a todas las parejas empatadas.');
+    const cfg = clasif.conDesempate(torneo.clasificacion, clave, orden, { id: usuario.id ?? null, nombre: usuario.nombre ?? null });
+    await Torneo.update({ clasificacion: cfg }, { where: { id: torneo.id } });
+    torneo.clasificacion = cfg;
+    console.log(`[torneos] desempate de terceros · torneo ${torneo.id} · ${dv.nombreDe(tc)} · orden ${orden.join(' > ')} · por ${usuario.nombre || usuario.id || '?'}`);
+    sel = clasif.seleccionar(zonas, K, cfg, clave);
+  }
+  if (sel.empate) {
+    throw Object.assign(httpError(409, `Empate absoluto entre terceros (${sel.empate.map(r => `${r.pareja} · ${r.zona}`).join(', ')}): definí el desempate para armar la llave.`),
+      { codigo: 'EMPATE_TERCEROS', empatados: sel.empate.map(r => ({ pareja_id: r.pareja_id, pareja: r.pareja, zona: r.zona })) });
+  }
+  return sel;
+}
+
+/** Cuadro con terceros adicionales: siembra genérica (1°s, 2°s…, terceros) evitando cruces de la misma zona. */
+function cuadroConAdicionales(torneo, tamanios, asignar, terceros) {
+  const K = Number(torneo.clasifican_por_zona);
+  const p = clasif.plan(K, tamanios, torneo.clasificacion);
+  const plazas = clasif.plazasConAdicionales(tamanios, K, p, terceros, fx.nombreZona);
+  const lista = plazas.map(pl => ({ pareja_id: asignar ? asignar(pl) : pl.key, zona_id: pl.zona_idx ?? `x${pl.key}`, plaza: pl }));
+  return { ...fx.armarLlave(lista), plazas, clasificacion: p };
+}
+
+async function generarLlave(torneo, { categoria_id, forzar = false, notificar = true, ordenTerceros = null, usuario = {} } = {}) {
   const tc = await resolverCategoria(torneo, categoria_id);
   const cat = tc.categoria_id;
   if (tc.estado !== 'zonas') throw httpError(409, `La llave de ${dv.nombreDe(tc)} se genera al terminar su fase de zonas.`);
@@ -931,9 +968,14 @@ async function generarLlave(torneo, { categoria_id, forzar = false, notificar = 
   if (!forzar && zonas.some(z => !z.completa)) throw httpError(409, 'Faltan resultados de zona.');
 
   // Llave FIJA por zona y posición (la misma que se muestra como referencia antes de jugar)
-  const cuadro = fx.armarLlavePorZonas(zonas.length, torneo.clasifican_por_zona,
-    (pl) => zonas[pl.zona_idx]?.tabla.find(r => r.posicion === pl.posicion)?.pareja_id ?? null,
-    { clubId: torneo.id_tenant, parejas: zonas.reduce((a, z) => a + z.tabla.length, 0) });
+  const asignar = (pl) => zonas[pl.zona_idx]?.tabla.find(r => r.posicion === pl.posicion)?.pareja_id ?? null;
+  // Clasificación configurada (torneos.clasificacion): terceros de zonas de 4 / mejores terceros / personalizada.
+  // Sin adicionales → exactamente el armado de siempre.
+  const sel = fmt.esZonaUnica(torneo) ? null : await seleccionTerceros(torneo, tc, zonas, { ordenTerceros, usuario });
+  const cuadro = sel?.plan.adicionales
+    ? cuadroConAdicionales(torneo, zonas.map(z => z.tabla.length), asignar, sel.elegidos)
+    : fx.armarLlavePorZonas(zonas.length, torneo.clasifican_por_zona, asignar,
+      { clubId: torneo.id_tenant, parejas: zonas.reduce((a, z) => a + z.tabla.length, 0) });
   const clasificados = cuadro.plazas.map(pl => zonas[pl.zona_idx]?.tabla.find(r => r.posicion === pl.posicion)?.pareja_id).filter(Boolean).map(id => ({ pareja_id: id }));
   // Validación antes de guardar: sin faltantes, sin duplicados, sin cruces de la misma zona en 1ª ronda
   const zonaDe = (id) => zonas.findIndex(z => z.tabla.some(r => r.pareja_id === id));
@@ -945,7 +987,8 @@ async function generarLlave(torneo, { categoria_id, forzar = false, notificar = 
       throw Object.assign(httpError(409, `Empate en el 2° puesto entre ${seg.pareja} y ${ter.pareja}: definí el sorteo para armar la final.`), { codigo: 'EMPATE_SORTEO' });
     }
   }
-  const errores = validarLlave(cuadro, cuadro.regla ? { zonaDe, esperados: clasificados.length } : {});
+  const errores = validarLlave(cuadro, cuadro.regla ? { zonaDe, esperados: clasificados.length } : cuadro.clasificacion ? { esperados: clasificados.length } : {});
+  if (cuadro.clasificacion && clasificados.length !== cuadro.clasificacion.total) errores.push(`clasificados ${clasificados.length} de ${cuadro.clasificacion.total}`);
   if (errores.length) throw httpError(409, `No se pudo armar la llave: ${errores.join('; ')}.`);
   const slots = await slotsDisponibles(torneo);
   // Ocupación: todo el torneo menos la llave vieja de esta categoría (se reescribe);
@@ -1056,6 +1099,12 @@ async function cuadroReferencia(torneo, d, zonas) {
   const K = Math.min(torneo.clasifican_por_zona, torneo.parejas_por_zona);
   if (numZonas * K < 2) return null;
   const opts = { clubId: torneo.id_tenant, parejas: n };
+  // Terceros adicionales (torneos.clasificacion): con zonas reales se usan sus tamaños; si no, los estimados
+  if (!fmt.esZonaUnica(torneo) && clasif.normalizar(torneo.clasificacion)) {
+    const tamanios = zonas.length ? zonas.map(z => z.tabla.length) : fx.tamaniosZonas(n, numZonas);
+    const p = clasif.plan(Number(torneo.clasifican_por_zona), tamanios, torneo.clasificacion);
+    if (p.adicionales) return { numZonas, K, estimada: !zonas.length, cuadro: cuadroConAdicionales(torneo, tamanios, null, null), regla: null, clasificacion: p };
+  }
   return { numZonas, K, estimada: !zonas.length, cuadro: fx.armarLlavePorZonas(numZonas, K, null, opts), regla: brackets.reglaPara(numZonas, K, opts) };
 }
 
@@ -1179,6 +1228,7 @@ async function llavePrevista(torneo, d, zonas, simulacion = null) {
   };
   return {
     ...fx.rondaInicial(numZonas, K), zonas: numZonas, estimada: !zonas.length, simulada: Boolean(simulacion),
+    ...(ref.clasificacion && { tam: ref.clasificacion.llave, ronda: ref.clasificacion.ronda, clasificados: ref.clasificacion.total, byes: ref.clasificacion.byes, clasificacion: ref.clasificacion }),
     rondas: cuadro.rondas.map((r, i) => {
       // Lugares que vienen de otro partido: "Ganador Cuartos 1", "Ganador Repechaje 2"…
       const previa = i > 0 ? cuadro.rondas[i - 1].ronda : null;
@@ -1567,7 +1617,8 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
   };
   // Llave: de qué zona y posición viene cada clasificado ("1° Zona A")
   const K = Math.min(torneo.clasifican_por_zona, torneo.parejas_por_zona);
-  const procedencia = new Map(zonas.flatMap(z => (z.completa ? z.tabla : []).filter(r => r.posicion <= K).map(r => [r.pareja_id, `${r.posicion}° ${z.nombre}`])));
+  // (K + 1: terceros adicionales; solo se muestra para las parejas que efectivamente están en la llave)
+  const procedencia = new Map(zonas.flatMap(z => (z.completa ? z.tabla : []).filter(r => r.posicion <= K + 1).map(r => [r.pareja_id, `${r.posicion}° ${z.nombre}`])));
   const porId = new Map(partidos.map(p => [p.id, p]));
   const regla = brackets.reglaPara(zonas.length, K, { clubId: torneo.id_tenant, parejas: zonas.reduce((a, z) => a + z.tabla.length, 0) });
   const pareja = (p, slot) => {
@@ -1610,6 +1661,10 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
       semis_fecha: c.semis_fecha, semis_hora: c.semis_hora, final_fecha: c.final_fecha, final_hora: c.final_hora,
     })),
     llave_prevista: prevista,
+    // Clasificación a la llave (config del torneo) con las posiciones actuales: se recalcula con cada resultado
+    clasificacion: !fmt.esZonaUnica(torneo) && zonas.length && clasif.normalizar(torneo.clasificacion)
+      ? (() => { const s = clasif.seleccionar(zonas, Number(torneo.clasifican_por_zona), torneo.clasificacion, elegida ? dv.claveDe(elegida) : null); const { candidatas_idx, ...plan } = s.plan; return { config: clasif.normalizar(torneo.clasificacion) && { modo: plan.modo }, ...plan, terceros: s.ranking, empate: s.empate ? s.empate.map(r => r.pareja_id) : null }; })()
+      : null,
     zonas: zonas.map(z => ({
       ...z,
       partidos: partidos.filter(p => p.zona_id === z.zona_id).sort((a, b) => a.orden - b.orden).map(serial),

@@ -33,7 +33,9 @@ const Torneo = sequelize.define('Torneo', {
   // Modalidad: 'tradicional' | 'relampago' (Relámpago con Zonas y Llaves APA) | 'relampago_rr' (Relámpago Todos contra Todos por Zonas)
   // Nombres en formatoPartido.FORMATOS; los relámpago usan la regla de partido configurable por fase
   formato:            { type: DataTypes.ENUM('tradicional', 'relampago', 'relampago_rr', 'zona_unica'), allowNull: false, defaultValue: 'tradicional' },
-  formato_partidos:   { type: DataTypes.JSON, allowNull: true },   // { zonas, cuartos, semifinal, final } (formatoPartido.js)
+  formato_partidos:   { type: DataTypes.JSON, allowNull: true },
+  // Clasificación a la llave (services/torneos/clasificacion.js). NULL = clasifican_por_zona por zona (comportamiento anterior)
+  clasificacion:      { type: DataTypes.JSON, allowNull: true },   // { zonas, cuartos, semifinal, final } (formatoPartido.js)
   // Grilla: el torneo se inició ("Iniciar torneo"); los partidos EN CURSO tienen torneo_partidos.iniciado_at
   iniciado_at:        { type: DataTypes.DATE, allowNull: true },
   iniciado_por:       { type: DataTypes.STRING(150), allowNull: true },

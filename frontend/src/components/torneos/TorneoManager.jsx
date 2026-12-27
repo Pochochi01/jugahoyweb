@@ -215,6 +215,7 @@ function AsignarCreador({ svc, torneo, onHecho }) {
 
 function DatosSeccion({ svc, torneo, onSaved }) {
   const [subiendo, setSubiendo] = useState(false);
+  const [guardado, setGuardado] = useState('');
   const subir = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -223,11 +224,13 @@ function DatosSeccion({ svc, torneo, onSaved }) {
   };
   return (
     <div className="grid lg:grid-cols-[1fr_280px] gap-5">
+      {guardado && <div role="status" className="lg:col-span-2 rounded-lg border border-primary/40 bg-primary/10 text-primary text-sm px-3 py-2">{guardado}</div>}
       <TorneoForm key={torneo.updatedAt} svc={svc} initial={torneo} bloqueado={!['borrador', 'inscripcion'].includes(torneo.estado)}
         onSave={async (d) => {
           const r = await svc.update(torneo.id, d);
           onSaved(r);
-          if (r?.aviso) alert(r.aviso);
+          setGuardado(r?.aviso ? `Cambios guardados. ${r.aviso}` : 'Cambios guardados correctamente.');
+          setTimeout(() => setGuardado(''), 6000);
         }} />
       <div className="card space-y-3 h-fit">
         <div className="font-semibold text-sm">Imagen del evento</div>
@@ -702,6 +705,7 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   const [reprogramando, setReprogramando] = useState(null);   // partido de la llave en el modal
   const [fx, setFx] = useState(null);
   const [msg, setMsg] = useState({});
+  const [empate, setEmpate] = useState(null);
   const cargar = useCallback(() => svc.fixture(torneo.id, categoria).then(setFx).catch(() => {}), [svc, torneo.id, categoria]);
   useEffect(() => { cargar(); }, [cargar, torneo.estado]);
   // Actualización automática (resultados cargados desde otro dispositivo) mientras se juega
@@ -712,13 +716,18 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   }, [cargar, torneo.estado, reprogramando]);
   if (!fx) return <Loader />;
 
-  const generar = async (forzar) => {
-    if (forzar && !confirm('Faltan resultados de zona. ¿Generar la llave con las posiciones actuales?')) return;
+  const generar = async (forzar, ordenTerceros = null) => {
+    if (forzar && !ordenTerceros && !confirm('Faltan resultados de zona. ¿Generar la llave con las posiciones actuales?')) return;
     try {
-      const r = await svc.generarLlave(torneo.id, { forzar, categoria_id: categoria });
+      const r = await svc.generarLlave(torneo.id, { forzar, categoria_id: categoria, ...(ordenTerceros && { orden_terceros: ordenTerceros }) });
       setMsg({ ok: `Llave de ${r.tam} con ${r.clasificados} clasificados (${r.byes} byes a los mejores).` });
+      setEmpate(null);
       onChange(); cargar();
-    } catch (e) { setMsg({ error: errMsg(e) }); }
+    } catch (e) {
+      // Empate absoluto entre terceros: lo resuelve el organizador (queda registrado)
+      if (e?.codigo === 'EMPATE_TERCEROS' && e.empatados?.length) setEmpate({ forzar, lista: e.empatados });
+      setMsg({ error: errMsg(e) });
+    }
   };
   const zonasCompletas = fx.zonas.length > 0 && fx.zonas.every(z => z.completa);
   const tc = fx.categorias?.find(c => claveDivision(c) === fx.division);
@@ -726,6 +735,10 @@ function LlaveSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
 
   return (
     <div className="space-y-4">
+      {fx.clasificacion && <ResumenClasificacion c={fx.clasificacion} />}
+      {empate && !soloLectura && (
+        <DesempateTerceros lista={empate.lista} onCancelar={() => setEmpate(null)} onConfirmar={(orden) => generar(empate.forzar, orden)} />
+      )}
       {!soloLectura && ['pendiente', 'zonas'].includes(estadoCat) && (
         <InicioLlave svc={svc} torneo={torneo} tc={tc} prevista={fx.llave_prevista} onGuardado={(m) => { setMsg({ ok: m }); cargar(); }} onError={(m) => setMsg({ error: m })} />
       )}
@@ -1054,6 +1067,58 @@ function ComunicacionSeccion({ svc, torneo }) {
         </button>
       </div>
       <Aviso>{msg.error}</Aviso><Aviso tipo="ok">{msg.ok}</Aviso>
+    </div>
+  );
+}
+
+/** Clasificación a la llave con las posiciones actuales (terceros candidatos y quiénes entran). */
+function ResumenClasificacion({ c }) {
+  const RONDA = { 2: 'Final', 4: 'Semifinales', 8: 'Cuartos de final', 16: 'Octavos de final', 32: '16avos de final' };
+  return (
+    <div className="card text-sm space-y-2">
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        <span className="font-semibold">Clasificación a la llave</span>
+        <span className="text-muted-foreground">{c.por_posicion} por posición + {c.adicionales} adicionales = <strong className="text-foreground">{c.total}</strong> · {RONDA[c.llave] || '—'}{c.byes ? ` (${c.byes} pase/s directo/s)` : ''}</span>
+      </div>
+      {c.aviso && <p className="text-[11px] text-amber-500">{c.aviso}</p>}
+      {c.terceros?.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs min-w-[320px]">
+            <thead><tr className="text-muted-foreground text-left"><th className="py-1">Tercero</th><th>Zona</th><th className="text-right">PJ</th><th className="text-right">Pts</th><th className="text-right">DS</th><th className="text-right">DG</th><th className="text-right">Estado</th></tr></thead>
+            <tbody>{c.terceros.map(r => (
+              <tr key={r.pareja_id} className="border-t border-border">
+                <td className="py-1 pr-2">{r.pareja}</td><td>{r.zona}</td><td className="text-right">{r.pj}</td><td className="text-right">{r.puntos}</td><td className="text-right">{r.dif_sets}</td><td className="text-right">{r.dif_games}</td>
+                <td className={`text-right ${r.clasifica ? 'text-primary' : 'text-muted-foreground'}`}>{c.empate?.includes(r.pareja_id) ? 'Empate' : r.clasifica ? 'Clasifica' : '—'}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Desempate manual entre terceros empatados en todo: el organizador define el orden (queda registrado). */
+function DesempateTerceros({ lista, onConfirmar, onCancelar }) {
+  const [orden, setOrden] = useState(lista);
+  const mover = (i, d) => setOrden(o => { const x = [...o]; [x[i], x[i + d]] = [x[i + d], x[i]]; return x; });
+  return (
+    <div className="card border-amber-500/40 space-y-2 text-sm">
+      <div className="font-semibold">Empate absoluto entre terceros</div>
+      <p className="text-xs text-muted-foreground">Ordená a las parejas empatadas (la primera queda mejor ubicada). La decisión queda registrada con tu usuario.</p>
+      <ol className="space-y-1">
+        {orden.map((r, i) => (
+          <li key={r.pareja_id} className="flex items-center gap-2 min-h-[44px] rounded-lg border border-border px-2">
+            <span className="w-5 text-muted-foreground">{i + 1}.</span>
+            <span className="flex-1 min-w-0 truncate">{r.pareja} <span className="text-muted-foreground">· {r.zona}</span></span>
+            <button type="button" className="btn-outline !px-2 !py-1 text-xs" disabled={i === 0} onClick={() => mover(i, -1)} aria-label="Subir">↑</button>
+            <button type="button" className="btn-outline !px-2 !py-1 text-xs" disabled={i === orden.length - 1} onClick={() => mover(i, 1)} aria-label="Bajar">↓</button>
+          </li>
+        ))}
+      </ol>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn-primary text-sm" onClick={() => onConfirmar(orden.map(r => r.pareja_id))}>Confirmar desempate y generar la llave</button>
+        <button type="button" className="btn-outline text-sm" onClick={onCancelar}>Cancelar</button>
+      </div>
     </div>
   );
 }

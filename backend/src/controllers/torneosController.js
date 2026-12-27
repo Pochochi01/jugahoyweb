@@ -17,15 +17,16 @@ const fx  = require('../services/torneos/fixtureService');
 const fmt = require('../services/torneos/formatoPartido');
 const visibilidad = require('../services/torneos/visibilidad');
 const dv  = require('../services/torneos/divisiones');
+const clasif = require('../services/torneos/clasificacion');
 
 const send = (res, err) => res.status(err.status || 500).json({ message: err.message, ...(err.inconsistencias && { inconsistencias: err.inconsistencias }), ...(err.conflictos && { conflictos: err.conflictos }), ...(err.codigo && { codigo: err.codigo }) });
 
 const CAMPO_LABEL = {
   deporte: 'deporte', genero: 'género', fecha_inicio: 'fecha de inicio', fecha_fin: 'fecha de fin', duracion_partido: 'duración del partido',
-  tipo: 'tipo de torneo', formato: 'modalidad', tercer_set: '3er set', parejas_por_zona: 'parejas por zona', clasifican_por_zona: 'clasificados por zona',
+  tipo: 'tipo de torneo', formato: 'modalidad', clasificacion: 'reglas de clasificación', tercer_set: '3er set', parejas_por_zona: 'parejas por zona', clasifican_por_zona: 'clasificados por zona',
 };
 const CAMPOS = ['nombre', 'deporte', 'descripcion', 'categoria', 'genero', 'generos', 'fecha_inicio', 'fecha_fin', 'cupo_parejas', 'tipo', 'tercer_set', 'formato', 'formato_partidos',
-  'precio_inscripcion', 'parejas_por_zona', 'clasifican_por_zona', 'duracion_partido', 'descanso_minimo'];
+  'precio_inscripcion', 'parejas_por_zona', 'clasifican_por_zona', 'duracion_partido', 'descanso_minimo', 'clasificacion'];
 
 // Transiciones de estado que el organizador puede pedir a mano
 // (zonas / llaves se alcanzan generando el fixture).
@@ -62,8 +63,14 @@ function validarTorneo(body, actual = {}) {
   if (v.formato != null && !fmt.FORMATOS[v.formato]) throw err(`Modalidad inválida (${Object.values(fmt.FORMATOS).map(f => f.label).join(', ')}).`);
   // Todos contra todos: zonas de 4 (de 5 con el sobrante), armadas por el sistema
   if (v.formato === 'relampago_rr') d.parejas_por_zona = 4;
+  // Reglas de clasificación (terceros de zonas de 4 / mejores terceros / personalizada). null = tradicional anterior.
+  // Los modos "dos primeros" (A, B, C) fijan clasifican_por_zona = 2.
+  if (d.clasificacion !== undefined) {
+    d.clasificacion = clasif.validar(d.clasificacion, actual.clasificacion);
+    if (clasif.fuerzaDos(d.clasificacion)) d.clasifican_por_zona = 2;
+  }
   // Zona Única: una zona con todas las parejas; los 2 primeros juegan la final
-  if (v.formato === 'zona_unica') d.clasifican_por_zona = 2;
+  if (v.formato === 'zona_unica') { d.clasifican_por_zona = 2; if (d.clasificacion !== undefined || actual.clasificacion) d.clasificacion = null; }
   // Relámpago / Zona Única: la regla de cada fase se valida y normaliza (games, tie-break, súper TB, final y método de carga)
   if (fmt.esRelampago(v)) {
     if (d.formato !== undefined || d.formato_partidos !== undefined) {
@@ -245,6 +252,12 @@ async function update(req, res) {
       if (cambia('tipo')) {
         const asignados = t.puntos_asignados || await TorneoCategoria.count({ where: { torneo_id: t.id, puntos_asignados: true } });
         if (asignados) return res.status(409).json({ message: 'No se puede cambiar el tipo de torneo: ya se asignaron los puntos del ranking.' });
+      }
+      // Reglas de clasificación: no generan pérdida de datos mientras ninguna llave esté armada
+      const cambiaClasif = data.clasificacion !== undefined && JSON.stringify(clasif.normalizar(data.clasificacion)?.modo ?? null) + (clasif.normalizar(data.clasificacion)?.extra ?? 0)
+        !== JSON.stringify(clasif.normalizar(t.clasificacion)?.modo ?? null) + (clasif.normalizar(t.clasificacion)?.extra ?? 0);
+      if (cambiaClasif && await TorneoCategoria.count({ where: { torneo_id: t.id, estado: ['llaves', 'finalizado'] } })) {
+        return res.status(409).json({ message: 'No se pueden cambiar las reglas de clasificación: ya hay una llave armada. Las llaves existentes no se modifican.', codigo: 'LLAVE_ARMADA' });
       }
       const estructurales = ['formato', 'tercer_set', 'parejas_por_zona', 'clasifican_por_zona'].filter(cambia);
       if (estructurales.length) {
@@ -429,7 +442,12 @@ async function borrarLlave(req, res) {
 
 async function generarLlave(req, res) {
   try {
-    const r = await svc.generarLlave(req.torneo, { categoria_id: req.body?.categoria_id, forzar: Boolean(req.body?.forzar), notificar: req.body?.notificar !== false });
+    const r = await svc.generarLlave(req.torneo, {
+      categoria_id: req.body?.categoria_id, forzar: Boolean(req.body?.forzar), notificar: req.body?.notificar !== false,
+      // Desempate manual de terceros (empate absoluto): orden de las parejas empatadas, queda registrado
+      ordenTerceros: Array.isArray(req.body?.orden_terceros) ? req.body.orden_terceros : null,
+      usuario: req.organizador ? { id: `org-${req.organizador.id}`, nombre: req.organizador.nombre || req.organizador.usuario } : autor(req),
+    });
     res.json(r);
   } catch (err) { send(res, err); }
 }

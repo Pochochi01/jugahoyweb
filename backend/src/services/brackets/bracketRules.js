@@ -184,6 +184,24 @@ BRACKET_RULES.pairs_30_32 = {
   },
 };
 
+// ── 2 zonas · clasifican 3 (zonas de 4) ── los 1° pasan DIRECTO a semifinales (sin partido BYE);
+// ronda previa cruzada: 2°A vs 3°B → semi 2 (con 1°B) · 2°B vs 3°A → semi 1 (con 1°A). Misma zona recién en la final.
+BRACKET_RULES.zonas2_clasifican3 = {
+  nombre: '2 zonas · clasifican 3 (1° directo a semis)', zonas: 2, clasifican: 3,
+  etiquetas: { cuartos: 'Ronda previa' },
+  rondas: {
+    cuartos: [
+      { key: 'cuartos-1', local: '2A', visitante: '3B', siguiente: aSemi(2, 2) },
+      { key: 'cuartos-2', local: '2B', visitante: '3A', siguiente: aSemi(1, 2) },
+    ],
+    semifinal: [
+      { key: 'semifinal-1', local: '1A', visitante: 'W:cuartos-2', siguiente: { key: 'final-1', slot: 1 } },
+      { key: 'semifinal-2', local: '1B', visitante: 'W:cuartos-1', siguiente: { key: 'final-1', slot: 2 } },
+    ],
+    final: FINAL,
+  },
+};
+
 /** Nombre visible de una ronda (la regla puede renombrarla: "Repechaje"). */
 const nombreRonda = (regla, ronda) => regla?.etiquetas?.[ronda] || NOMBRES_RONDA[ronda] || ronda;
 

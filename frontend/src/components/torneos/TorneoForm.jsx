@@ -3,12 +3,13 @@ import { GENEROS, TIPO_TORNEO, errMsg, categoriasDe, generosDe } from '../../uti
 import { CategoriasMultiSelect, NombresCategorias } from './CategoriasSelect';
 import FormatoRelampago from './FormatoRelampago';
 import FormatoZonaUnica from './FormatoZonaUnica';
+import ClasificacionConfig from './ClasificacionConfig';
 import * as fmt from '../../utils/formatoPartido';
 
 const INICIAL = {
   deporte: 'padel', tipo: 'unico', tercer_set: 'set', formato: 'tradicional', formato_partidos: null,
   nombre: '', descripcion: '', liga_id: '', categorias: [], genero: 'masculino', fecha_inicio: '', fecha_fin: '',
-  cupo_parejas: 16, precio_inscripcion: 0, parejas_por_zona: 3, clasifican_por_zona: 2,
+  cupo_parejas: 16, precio_inscripcion: 0, parejas_por_zona: 3, clasifican_por_zona: 2, clasificacion: null,
   duracion_partido: 90, descanso_minimo: 60,
 };
 
@@ -38,6 +39,7 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
   useEffect(() => { svc?.ligas().then(setLigas).catch(() => setLigas([])); }, [svc]);
   // Categorías que ya tienen fixture no se pueden quitar
   const bloqueadas = (initial?.categorias || []).filter(c => c.estado && c.estado !== 'pendiente').map(c => c.categoria_id);
+  const llaveArmada = (initial?.categorias || []).some(c => ['llaves', 'finalizado'].includes(c.estado));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
@@ -51,6 +53,8 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
     setSaving(true); setError('');
     const { liga, nombres, ...datos } = f;   // liga (objeto) viene del backend; se envía liga_id
     if (!fmt.esRelampago(datos)) delete datos.formato_partidos;
+    if (fmt.esZonaUnica(datos) || llaveArmada) delete datos.clasificacion;
+    else if (datos.clasificacion) datos.clasificacion = { modo: datos.clasificacion.modo, ...(datos.clasificacion.modo === 'personalizada' && { extra: Number(datos.clasificacion.extra) || 0 }) };
     else datos.nombres_categorias = Object.fromEntries(f.categorias.map(c => [c, nombres[c] || '']));
     try { await onSave({ ...datos, liga_id: Number(f.liga_id), categorias: f.categorias, deporte: 'padel' }); } catch (err) { setError(errMsg(err)); } finally { setSaving(false); }
   };
@@ -137,9 +141,16 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
         ) : (
         <div className="grid grid-cols-2 gap-2">
           <Campo label="Parejas por zona"><input type="number" min="2" max="6" className="input" value={fmt.esTodosContraTodos(f) ? 4 : f.parejas_por_zona} disabled={fmt.esTodosContraTodos(f)} title={fmt.esTodosContraTodos(f) ? 'Todos contra todos: 4 (o 5) por zona, automático' : undefined} onChange={num('parejas_por_zona')} /></Campo>
-          <Campo label="Clasifican por zona"><input type="number" min="1" max="4" className="input" value={f.clasifican_por_zona} onChange={num('clasifican_por_zona')} /></Campo>
+          <Campo label="Clasifican por zona"><input type="number" min="1" max="4" className="input" value={f.clasifican_por_zona} disabled={Boolean(f.clasificacion?.modo && f.clasificacion.modo !== 'personalizada')} title={f.clasificacion?.modo && f.clasificacion.modo !== 'personalizada' ? 'La regla de clasificación elegida usa los dos primeros de cada zona' : undefined} onChange={num('clasifican_por_zona')} /></Campo>
         </div>
         )}
+        {!fmt.esZonaUnica(f) && (
+          <ClasificacionConfig value={f.clasificacion} onChange={v => set('clasificacion', v)}
+            clasifican={f.clasifican_por_zona} onClasifican={v => set('clasifican_por_zona', v)}
+            parejasPorZona={f.parejas_por_zona} todosContraTodos={fmt.esTodosContraTodos(f)} parejasDefault={f.cupo_parejas}
+            disabled={llaveArmada} />
+        )}
+        {llaveArmada && !fmt.esZonaUnica(f) && <p className="md:col-span-2 -mt-2 text-[11px] text-muted-foreground">Hay una llave armada: las reglas de clasificación quedan fijas (las llaves existentes no se modifican).</p>}
         <div className="grid grid-cols-2 gap-2">
           <Campo label="Duración partido (min)"><input type="number" min="30" max="180" step="15" className="input" value={f.duracion_partido} disabled={bloqueado} onChange={num('duracion_partido')} /></Campo>
           <Campo label="Descanso mínimo (min)"><input type="number" min="0" step="15" className="input" value={f.descanso_minimo} onChange={num('descanso_minimo')} /></Campo>
