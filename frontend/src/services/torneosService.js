@@ -106,6 +106,10 @@ export function torneosStaff(client, cid) {
     intercambiarParejasZona: (tid, d) => client.post(`${t(tid)}/zonas/intercambiar-parejas`, d),   // { pareja_a, pareja_b }
     trasladarParejaZona: (tid, d) => client.post(`${t(tid)}/zonas/trasladar-pareja`, d),           // { pareja_id, zona_origen_id, zona_destino_id, aplicar }
     generarLlave:  (tid, d)    => client.post(`${t(tid)}/llave/generar`, d),
+    // Zonas de 4: armado clásico / personalizado ({ modo, partido1, partido2, aplicar })
+    enfrentamientosZona: (tid, zonaId, d) => client.put(`${t(tid)}/zonas/${zonaId}/enfrentamientos`, d),
+    // Duración de los partidos antes del inicio ({ duracion_partido, aplicar }: vista previa / reprograma)
+    cambiarDuracion: (tid, d) => client.post(`${t(tid)}/duracion`, d),
     // Zona Única: sorteo manual del administrador (orden de las parejas empatadas)
     desempate:     (tid, zonaId, orden) => client.put(`${t(tid)}/zonas/${zonaId}/desempate`, { orden }),
     borrarLlave:   (tid, cat)  => client.delete(`${t(tid)}/categorias/${encodeURIComponent(cat)}/llave`),   // solo Administrador General

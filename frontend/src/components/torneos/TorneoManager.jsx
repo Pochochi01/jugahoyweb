@@ -12,6 +12,7 @@ import EstadoInscripciones from './EstadoInscripciones';
 import SorteoModal from './SorteoModal';
 import GrillaPartidos from './GrillaPartidos';
 import IntercambioParejasModal from './IntercambioParejasModal';
+import EnfrentamientosModal from './EnfrentamientosModal';
 import TelefonoEntidad from '../TelefonoEntidad';
 import CompartirMensaje from '../CompartirMensaje';
 import { TablaZona, PartidoRow, ZonaGrilla, Bracket, RankingJugadores, Cronograma, imprimirFixture } from './FixtureViews';
@@ -232,6 +233,10 @@ function DatosSeccion({ svc, torneo, onSaved }) {
           setGuardado(r?.aviso ? `Cambios guardados. ${r.aviso}` : 'Cambios guardados correctamente.');
           setTimeout(() => setGuardado(''), 6000);
         }} />
+      <div className="space-y-5 min-w-0">
+      {torneo.puede_modificar !== false && ['zonas', 'llaves'].includes(torneo.estado) && (
+        <DuracionPanel svc={svc} torneo={torneo} onGuardado={(r) => { onSaved({ ...torneo, duracion_partido: r.duracion_nueva }); setGuardado(`Duración actualizada: ${r.duracion_anterior} → ${r.duracion_nueva} min · ${r.cambios.length} partido(s) reprogramados.`); setTimeout(() => setGuardado(''), 6000); }} />
+      )}
       <div className="card space-y-3 h-fit">
         <div className="font-semibold text-sm">Imagen del evento</div>
         <p className="text-xs text-muted-foreground">Se imprime en el ticket QR de cada jugador.</p>
@@ -242,6 +247,7 @@ function DatosSeccion({ svc, torneo, onSaved }) {
           <ImagePlus className="w-4 h-4" /> {subiendo ? 'Subiendo…' : 'Subir imagen'}
           <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={subir} />
         </label>
+      </div>
       </div>
     </div>
   );
@@ -440,6 +446,7 @@ function InscripcionesSeccion({ svc, torneo, categoria, permisos = {} }) {
 function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
   const soloLectura = useContext(SoloLectura);
   const [fx, setFx] = useState(null);
+  const [enfrentando, setEnfrentando] = useState(null);
   const [msg, setMsg] = useState({});
   const [reparto, setReparto] = useState(null);
   const [incluirPend, setIncluirPend] = useState(false);
@@ -534,6 +541,10 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
           <button type="button" className="btn-outline min-h-[44px]" onClick={() => setIntercambio(true)}><ArrowLeftRight className="w-4 h-4" /> Intercambiar parejas</button>
         </div>
       )}
+      {enfrentando && (
+        <EnfrentamientosModal svc={svc} torneo={torneo} zona={enfrentando} onClose={() => setEnfrentando(null)}
+          onGuardado={(r) => { setEnfrentando(null); setMsg({ ok: `Enfrentamientos guardados: armado ${r.modo === 'personalizado' ? 'personalizado' : 'clásico'} (${r.cambios.length} partido(s) actualizados, mismos horarios y canchas).` }); onChange(); cargar(); }} />
+      )}
       {intercambio && (
         <IntercambioParejasModal svc={svc} torneo={torneo} zonas={fx.zonas} division={(torneo.categorias || []).length > 1 || categoria ? divNombre(torneo, categoria) : null}
           onClose={() => setIntercambio(false)}
@@ -613,6 +624,12 @@ function PartidosSeccion({ svc, torneo, onChange, categoria, permisos = {} }) {
           <div className="grid 2xl:grid-cols-2 gap-4 items-start">
             {fx.zonas.map(z => (
               <div key={z.zona_id} className="space-y-2">
+                {z.zona4 && !soloLectura && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">{z.nombre} · armado {z.zona4.modo === 'personalizado' ? 'personalizado' : 'clásico (1 vs 3 · 2 vs 4)'}</span>
+                    <button type="button" className="btn-outline text-xs min-h-[40px]" onClick={() => setEnfrentando(z)}>Editar enfrentamientos</button>
+                  </div>
+                )}
                 <ZonaGrilla zona={z} accionesDe={acciones} />
                 {z.partidos.map(p => <div key={p.id}>{editor(p)}</div>)}
               </div>
@@ -1119,6 +1136,56 @@ function DesempateTerceros({ lista, onConfirmar, onCancelar }) {
         <button type="button" className="btn-primary text-sm" onClick={() => onConfirmar(orden.map(r => r.pareja_id))}>Confirmar desempate y generar la llave</button>
         <button type="button" className="btn-outline text-sm" onClick={onCancelar}>Cancelar</button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Duración de los partidos con el fixture armado (hasta que empiece el torneo). "Revisar" pide al backend los nuevos
+ * horarios y los conflictos (sin guardar); "Confirmar" reprograma. El backend decide si el torneo ya empezó.
+ */
+function DuracionPanel({ svc, torneo, onGuardado }) {
+  const [dur, setDur] = useState(torneo.duracion_partido);
+  const [previa, setPrevia] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const min = fmtP.esRelampago(torneo) ? 10 : 30;
+  const revisar = async () => {
+    setError(''); setPrevia(null);
+    if (!(Number.isInteger(Number(dur)) && Number(dur) >= min && Number(dur) <= 180)) return setError(`Ingresá entre ${min} y 180 minutos.`);
+    setBusy(true);
+    try { setPrevia(await svc.cambiarDuracion(torneo.id, { duracion_partido: Number(dur) })); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  const confirmar = async () => {
+    setBusy(true); setError('');
+    try { const r = await svc.cambiarDuracion(torneo.id, { duracion_partido: Number(dur), aplicar: true }); setPrevia(null); onGuardado(r); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card space-y-3 h-fit">
+      <div className="font-semibold text-sm">Duración de los partidos</div>
+      <p className="text-xs text-muted-foreground">Actual: <strong className="text-foreground">{torneo.duracion_partido} min</strong>. Se puede cambiar hasta que empiece el torneo: se recalculan los horarios manteniendo canchas y orden.</p>
+      <div className="flex gap-2 items-end">
+        <label className="block flex-1"><span className="text-xs text-muted-foreground mb-1 block">Nueva duración (min)</span>
+          <input type="number" min={min} max="180" step="5" className="input" value={dur} onChange={e => { setDur(e.target.value); setPrevia(null); }} /></label>
+        <button type="button" className="btn-outline min-h-[44px]" disabled={busy} onClick={revisar}>Revisar</button>
+      </div>
+      {previa && (
+        <div className="text-xs space-y-1.5">
+          {previa.conflictos.length ? (
+            <>
+              <p className="text-red-400 font-semibold">No se puede aplicar: {previa.conflictos.length} conflicto(s).</p>
+              <ul className="list-disc pl-4 space-y-0.5 text-red-400 max-h-40 overflow-auto">{previa.conflictos.map((c, i) => <li key={i}>{c}</li>)}</ul>
+            </>
+          ) : (
+            <>
+              <p>{previa.duracion_anterior} → {previa.duracion_nueva} min · {previa.cambios.length} de {previa.programados} partido(s) cambian de horario.</p>
+              <ul className="max-h-40 overflow-auto space-y-0.5 text-muted-foreground">{previa.cambios.slice(0, 30).map(c => <li key={c.partido_id}>{c.ronda === 'zona' ? 'Zona' : c.ronda} P{c.orden}: {c.antes} → <span className="text-foreground">{c.despues}</span></li>)}</ul>
+              <button type="button" className="btn-primary w-full min-h-[44px]" disabled={busy} onClick={confirmar}>{busy ? 'Guardando…' : 'Confirmar nueva duración'}</button>
+            </>
+          )}
+        </div>
+      )}
+      {error && <p className="text-xs text-red-400">{error}</p>}
     </div>
   );
 }

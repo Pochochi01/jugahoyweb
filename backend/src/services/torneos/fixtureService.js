@@ -168,13 +168,25 @@ function armarZonas(parejas, { parejasPorZona = 3 } = {}) {
  * @param {number[]} ids  ids de pareja ordenados por numero_zona (1..4)
  * @returns {Array<{n, pareja1_id, pareja2_id, ganador?:{n,slot}, perdedor?:{n,slot}, despuesDe:number[]}>}
  */
-function crucesZona4([p1, p2, p3, p4]) {
+/**
+ * Zona de 4: P1 y P2 iniciales; P3 y P4 se completan con ganadores / perdedores (referencias, no parejas fijas).
+ * `segunda`: 'cruzada' (APA, por defecto: G1 vs P2 · G2 vs P1) | 'ganadores' (G1 vs G2 · P1 vs P2).
+ * `[p1, p2, p3, p4]` en orden de la zona: armado clásico 1v3 · 2v4.
+ */
+function crucesZona4([p1, p2, p3, p4], segunda = 'cruzada') {
+  const e = enlacesZona4(segunda);
   return [
-    { n: 1, pareja1_id: p1, pareja2_id: p3, ganador: { n: 3, slot: 1 }, perdedor: { n: 4, slot: 2 }, despuesDe: [] },
-    { n: 2, pareja1_id: p2, pareja2_id: p4, ganador: { n: 4, slot: 1 }, perdedor: { n: 3, slot: 2 }, despuesDe: [] },
+    { n: 1, pareja1_id: p1, pareja2_id: p3, ...e[1], despuesDe: [] },
+    { n: 2, pareja1_id: p2, pareja2_id: p4, ...e[2], despuesDe: [] },
     { n: 3, pareja1_id: null, pareja2_id: null, despuesDe: [1, 2] },
     { n: 4, pareja1_id: null, pareja2_id: null, despuesDe: [1, 2] },
   ];
+}
+/** Destino del ganador y del perdedor de P1 y P2 según la segunda ronda elegida. */
+function enlacesZona4(segunda = 'cruzada') {
+  return segunda === 'ganadores'
+    ? { 1: { ganador: { n: 3, slot: 1 }, perdedor: { n: 4, slot: 1 } }, 2: { ganador: { n: 3, slot: 2 }, perdedor: { n: 4, slot: 2 } } }
+    : { 1: { ganador: { n: 3, slot: 1 }, perdedor: { n: 4, slot: 2 } }, 2: { ganador: { n: 4, slot: 1 }, perdedor: { n: 3, slot: 2 } } };
 }
 
 // ── Validación de resultados ──────────────────────────────────
@@ -771,7 +783,7 @@ module.exports = {
   toMin, toHHMM, diasEntre, validarFranjas,
   ordenSecuencial, CRITERIOS, CRITERIOS_DEFAULT,
   cantidadZonasTodosContraTodos, tamaniosZonas, rngDesdeSemilla, fixtureZonaEquilibrada, puntuablesPorPareja,
-  armarZonas, serpentina, cantidadZonas, generateSnakeSeedingZones, ordenarPorRanking, compararSiembra, crucesZona4, nombreZona, roundRobin,
+  armarZonas, serpentina, cantidadZonas, generateSnakeSeedingZones, ordenarPorRanking, compararSiembra, crucesZona4, enlacesZona4, franjasDelDia, nombreZona, roundRobin,
   validarSet, validarTieBreak, validarResultado,
   generarSlots, encajaPreferencia, programar,
   resumenSets, tablaZona, rankingClasificados,

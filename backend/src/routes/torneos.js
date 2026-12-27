@@ -167,6 +167,8 @@ club.post('/torneos/:torneoId/zonas/generar',           loadTorneo, torneos.gene
 club.post('/torneos/:torneoId/zonas/intercambiar-parejas', loadTorneo, torneos.intercambiarParejasZona);   // mismo permiso que armar las zonas
 club.post('/torneos/:torneoId/zonas/trasladar-pareja',     loadTorneo, torneos.trasladarParejaZona);      // ídem (aplicar=false: vista previa)
 club.get ('/torneos/:torneoId/zonas/historial',         loadTorneo, torneos.historialZonas);
+club.put ('/torneos/:torneoId/zonas/:zonaId/enfrentamientos', loadTorneo, torneos.enfrentamientosZona);   // zonas de 4: armado clásico / personalizado (aplicar=false: vista previa)
+club.post('/torneos/:torneoId/duracion',                loadTorneo, puede('tournament.match.reschedule'), torneos.cambiarDuracion);   // antes del inicio: reprograma horarios (aplicar=false: vista previa)
 club.put ('/torneos/:torneoId/zonas/:zonaId/desempate', requireClubAdmin, loadTorneo, torneos.desempateZona);   // Zona Única: sorteo manual (administrador)
 club.post('/torneos/:torneoId/llave/generar',           loadTorneo, torneos.generarLlave);
 club.delete('/torneos/:torneoId/categorias/:categoriaId/llave', soloAdminGeneral, loadTorneo, torneos.borrarLlave);   // solo Administrador General

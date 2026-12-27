@@ -9,7 +9,7 @@ import * as fmt from '../../utils/formatoPartido';
 const INICIAL = {
   deporte: 'padel', tipo: 'unico', tercer_set: 'set', formato: 'tradicional', formato_partidos: null,
   nombre: '', descripcion: '', liga_id: '', categorias: [], genero: 'masculino', fecha_inicio: '', fecha_fin: '',
-  cupo_parejas: 16, precio_inscripcion: 0, parejas_por_zona: 3, clasifican_por_zona: 2, clasificacion: null,
+  cupo_parejas: 16, precio_inscripcion: 0, parejas_por_zona: 3, clasifican_por_zona: 2, clasificacion: null, zona4_segunda_ronda: 'cruzada',
   duracion_partido: 90, descanso_minimo: 60,
 };
 
@@ -144,6 +144,15 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
           <Campo label="Clasifican por zona"><input type="number" min="1" max="4" className="input" value={f.clasifican_por_zona} disabled={Boolean(f.clasificacion?.modo && f.clasificacion.modo !== 'personalizada')} title={f.clasificacion?.modo && f.clasificacion.modo !== 'personalizada' ? 'La regla de clasificación elegida usa los dos primeros de cada zona' : undefined} onChange={num('clasifican_por_zona')} /></Campo>
         </div>
         )}
+        {!fmt.esZonaUnica(f) && !fmt.esTodosContraTodos(f) && (
+          <Campo label="Zonas de 4 · segunda ronda">
+            <select className="input" value={f.zona4_segunda_ronda || 'cruzada'} onChange={e => set('zona4_segunda_ronda', e.target.value)}>
+              <option value="cruzada">Cruzada (APA): Ganador P1 vs Perdedor P2 · Ganador P2 vs Perdedor P1</option>
+              <option value="ganadores">Ganador P1 vs Ganador P2 · Perdedor P1 vs Perdedor P2</option>
+            </select>
+            <span className="text-[11px] text-muted-foreground mt-1 block">Los partidos iniciales de cada zona se eligen en Partidos → "Editar enfrentamientos". Si cambiás esta opción con zonas armadas, se aplica a las zonas que todavía no tienen resultados.</span>
+          </Campo>
+        )}
         {!fmt.esZonaUnica(f) && (
           <ClasificacionConfig value={f.clasificacion} onChange={v => set('clasificacion', v)}
             clasifican={f.clasifican_por_zona} onClasifican={v => set('clasifican_por_zona', v)}
@@ -152,7 +161,7 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
         )}
         {llaveArmada && !fmt.esZonaUnica(f) && <p className="md:col-span-2 -mt-2 text-[11px] text-muted-foreground">Hay una llave armada: las reglas de clasificación quedan fijas (las llaves existentes no se modifican).</p>}
         <div className="grid grid-cols-2 gap-2">
-          <Campo label="Duración partido (min)"><input type="number" min="30" max="180" step="15" className="input" value={f.duracion_partido} disabled={bloqueado} onChange={num('duracion_partido')} /></Campo>
+          <Campo label="Duración partido (min)"><input type="number" min={fmt.esRelampago(f) ? 10 : 30} max="180" step="5" className="input" value={f.duracion_partido} disabled={bloqueado} title={bloqueado ? 'Con el fixture armado se cambia desde "Duración de los partidos"' : undefined} onChange={num('duracion_partido')} /></Campo>
           <Campo label="Descanso mínimo (min)"><input type="number" min="0" step="15" className="input" value={f.descanso_minimo} onChange={num('descanso_minimo')} /></Campo>
         </div>
       </div>
@@ -160,7 +169,7 @@ export default function TorneoForm({ initial, onSave, onCancel, bloqueado = fals
         <p className="text-[11px] text-muted-foreground">
           Con el fixture armado se pueden cambiar el <strong>tipo de torneo</strong> (hasta que se asignen los puntos del ranking) y la
           <strong> modalidad</strong>, el 3er set, las parejas por zona y los clasificados (mientras no haya resultados cargados ni llave armada).
-          Liga, género, fechas y duración quedan fijos. Si cambiás la modalidad o las zonas, después rearmá las zonas.
+          Liga, género y fechas quedan fijos; la duración se cambia desde "Duración de los partidos" (hasta que empiece el torneo). Si cambiás la modalidad o las zonas, después rearmá las zonas.
         </p>
       )}
       <Campo label="Descripción / reglamento"><textarea className="input min-h-[80px]" value={f.descripcion || ''} onChange={e => set('descripcion', e.target.value)} /></Campo>

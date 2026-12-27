@@ -35,7 +35,9 @@ const Torneo = sequelize.define('Torneo', {
   formato:            { type: DataTypes.ENUM('tradicional', 'relampago', 'relampago_rr', 'zona_unica'), allowNull: false, defaultValue: 'tradicional' },
   formato_partidos:   { type: DataTypes.JSON, allowNull: true },
   // Clasificación a la llave (services/torneos/clasificacion.js). NULL = clasifican_por_zona por zona (comportamiento anterior)
-  clasificacion:      { type: DataTypes.JSON, allowNull: true },   // { zonas, cuartos, semifinal, final } (formatoPartido.js)
+  clasificacion:      { type: DataTypes.JSON, allowNull: true },
+  // Zonas de 4 · segunda ronda: 'cruzada' (APA: G1 vs P2 · G2 vs P1, comportamiento anterior) | 'ganadores' (G1 vs G2 · P1 vs P2)
+  zona4_segunda_ronda:{ type: DataTypes.ENUM('cruzada', 'ganadores'), allowNull: false, defaultValue: 'cruzada' },   // { zonas, cuartos, semifinal, final } (formatoPartido.js)
   // Grilla: el torneo se inició ("Iniciar torneo"); los partidos EN CURSO tienen torneo_partidos.iniciado_at
   iniciado_at:        { type: DataTypes.DATE, allowNull: true },
   iniciado_por:       { type: DataTypes.STRING(150), allowNull: true },

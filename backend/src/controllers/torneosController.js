@@ -18,15 +18,17 @@ const fmt = require('../services/torneos/formatoPartido');
 const visibilidad = require('../services/torneos/visibilidad');
 const dv  = require('../services/torneos/divisiones');
 const clasif = require('../services/torneos/clasificacion');
+const enfr = require('../services/torneos/zonaEnfrentamientos');
+const duracionSvc = require('../services/torneos/duracionPartidos');
 
 const send = (res, err) => res.status(err.status || 500).json({ message: err.message, ...(err.inconsistencias && { inconsistencias: err.inconsistencias }), ...(err.conflictos && { conflictos: err.conflictos }), ...(err.codigo && { codigo: err.codigo }) });
 
 const CAMPO_LABEL = {
   deporte: 'deporte', genero: 'género', fecha_inicio: 'fecha de inicio', fecha_fin: 'fecha de fin', duracion_partido: 'duración del partido',
-  tipo: 'tipo de torneo', formato: 'modalidad', clasificacion: 'reglas de clasificación', tercer_set: '3er set', parejas_por_zona: 'parejas por zona', clasifican_por_zona: 'clasificados por zona',
+  tipo: 'tipo de torneo', formato: 'modalidad', clasificacion: 'reglas de clasificación', zona4_segunda_ronda: 'segunda ronda de las zonas de 4', tercer_set: '3er set', parejas_por_zona: 'parejas por zona', clasifican_por_zona: 'clasificados por zona',
 };
 const CAMPOS = ['nombre', 'deporte', 'descripcion', 'categoria', 'genero', 'generos', 'fecha_inicio', 'fecha_fin', 'cupo_parejas', 'tipo', 'tercer_set', 'formato', 'formato_partidos',
-  'precio_inscripcion', 'parejas_por_zona', 'clasifican_por_zona', 'duracion_partido', 'descanso_minimo', 'clasificacion'];
+  'precio_inscripcion', 'parejas_por_zona', 'clasifican_por_zona', 'duracion_partido', 'descanso_minimo', 'clasificacion', 'zona4_segunda_ronda'];
 
 // Transiciones de estado que el organizador puede pedir a mano
 // (zonas / llaves se alcanzan generando el fixture).
@@ -57,7 +59,9 @@ function validarTorneo(body, actual = {}) {
   if (Number(v.precio_inscripcion) < 0) throw err('Precio inválido.');
   if (v.parejas_por_zona != null && !(v.parejas_por_zona >= 2 && v.parejas_por_zona <= 6)) throw err('Parejas por zona: 2 a 6.');
   if (v.clasifican_por_zona != null && !(v.clasifican_por_zona >= 1 && v.clasifican_por_zona <= 4)) throw err('Clasifican por zona: 1 a 4.');
-  if (v.duracion_partido != null && !(v.duracion_partido >= 30 && v.duracion_partido <= 180)) throw err('Duración de partido: 30 a 180 min.');
+  // Relámpago: partidos cortos (desde 10 min); tradicional: 30 a 180 como siempre
+  { const [dmin, dmax] = duracionSvc.rangoDuracion(v); if (v.duracion_partido != null && !(v.duracion_partido >= dmin && v.duracion_partido <= dmax)) throw err(`Duración de partido: ${dmin} a ${dmax} min.`); }
+  if (v.zona4_segunda_ronda != null && !['cruzada', 'ganadores'].includes(v.zona4_segunda_ronda)) throw err('Segunda ronda de zonas de 4 inválida (cruzada o ganadores).');
   if (v.tipo != null && !['unico', 'anual'].includes(v.tipo)) throw err('Tipo de torneo inválido (único o anual).');
   if (v.tercer_set != null && !['set', 'super_tiebreak'].includes(v.tercer_set)) throw err('Tercer set inválido.');
   if (v.formato != null && !fmt.FORMATOS[v.formato]) throw err(`Modalidad inválida (${Object.values(fmt.FORMATOS).map(f => f.label).join(', ')}).`);
@@ -246,9 +250,11 @@ async function update(req, res) {
     if (!['borrador', 'inscripcion'].includes(t.estado)) {
       const cambia = (k) => data[k] !== undefined && String(data[k]) !== String(t[k] ?? '');
       if (liga && liga.id !== t.liga_id) return res.status(409).json({ message: 'No se puede cambiar la liga con el fixture armado.' });
-      for (const k of ['deporte', 'fecha_inicio', 'fecha_fin', 'duracion_partido']) {
+      for (const k of ['deporte', 'fecha_inicio', 'fecha_fin']) {
         if (cambia(k)) return res.status(409).json({ message: `No se puede cambiar "${CAMPO_LABEL[k] || k}" con el fixture armado.` });
       }
+      // Duración con fixture armado: se cambia desde "Duración de los partidos" (revisa y reprograma los horarios)
+      if (cambia('duracion_partido')) return res.status(409).json({ message: 'Con el fixture armado la duración se cambia desde "Duración de los partidos": revisa y ajusta los horarios antes de guardar.', codigo: 'USAR_CAMBIO_DURACION' });
       if (cambia('tipo')) {
         const asignados = t.puntos_asignados || await TorneoCategoria.count({ where: { torneo_id: t.id, puntos_asignados: true } });
         if (asignados) return res.status(409).json({ message: 'No se puede cambiar el tipo de torneo: ya se asignaron los puntos del ranking.' });
@@ -286,7 +292,16 @@ async function update(req, res) {
     }
     delete data.categoria;   // se deriva de las categorías del torneo
     await sequelize.transaction(async (tx) => {
+      const segundaAntes = t.zona4_segunda_ronda || 'cruzada';
       await t.update({ ...data, ...(liga && { liga_id: liga.id }) }, { transaction: tx });
+      // Segunda ronda de zonas de 4: se aplica a las zonas generadas donde todavía es seguro (sin resultados)
+      if (data.zona4_segunda_ronda && data.zona4_segunda_ronda !== segundaAntes) {
+        const r = await enfr.aplicarSegundaRonda(t, data.zona4_segunda_ronda, tx);
+        if (r.actualizadas.length || r.conservadas.length) {
+          aviso = [aviso, r.actualizadas.length && `Segunda ronda actualizada en ${r.actualizadas.join(', ')}.`, r.conservadas.length && `${r.conservadas.join(', ')} ya tienen resultados o partidos iniciados: conservan su cruce.`].filter(Boolean).join(' ');
+        }
+        console.log(`[torneos] torneo ${t.id} · segunda ronda zonas de 4: ${segundaAntes} → ${data.zona4_segunda_ronda} · actualizadas ${r.actualizadas.join(',') || '—'} · conservadas ${r.conservadas.join(',') || '—'}`);
+      }
       // Divisiones = categorías × géneros (cambia si cambió cualquiera de las dos)
       if (categorias || data.generos) {
         const cats = categorias || [...new Set((await TorneoCategoria.findAll({ where: { torneo_id: t.id }, attributes: ['categoria_id'], transaction: tx })).map(c => c.categoria_id))];
@@ -452,6 +467,14 @@ async function generarLlave(req, res) {
   } catch (err) { send(res, err); }
 }
 
+const actorNombre = (req) => (req.organizador ? { id: `org-${req.organizador.id}`, nombre: req.organizador.nombre || req.organizador.usuario } : autor(req));
+async function enfrentamientosZona(req, res) {
+  try { res.json(await enfr.editar(req.torneo, req.params.zonaId, req.body || {}, { usuario: actorNombre(req), aplicar: req.body?.aplicar === true })); } catch (err) { send(res, err); }
+}
+async function cambiarDuracion(req, res) {
+  try { res.json(await duracionSvc.cambiarDuracion(req.torneo, req.body || {}, { usuario: actorNombre(req), aplicar: req.body?.aplicar === true })); } catch (err) { send(res, err); }
+}
+
 async function fixture(req, res) {
   try {
     res.json({ torneo: await conCategorias(req.torneo), ...(await svc.fixture(req.torneo, { publico: false, categoria_id: req.query.categoria_id })) });
@@ -571,7 +594,7 @@ async function reprogramar(req, res) {
 
 module.exports = {
   conCategorias, modificarPuntaje, historialPuntajes, previewZonas, historialZonas, historialPartido, inicioLlave, programarPrevista,
-  list, get, create, update, remove, cambiarEstado, subirImagen,
+  list, get, create, update, remove, cambiarEstado, subirImagen, enfrentamientosZona, cambiarDuracion,
   getCanchas, setCanchas, getSlots,
   generarZonas, borrarLlave, generarLlave, fixture, ranking, reprogramar, desempateZona,
   grilla, grillaIntercambiar, grillaMover, grillaOptimizar, intercambiarParejasZona, trasladarParejaZona, reabrir, asignarCreador, candidatosCreador, iniciarTorneo, iniciarSiguiente,

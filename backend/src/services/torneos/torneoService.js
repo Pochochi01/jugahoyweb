@@ -547,7 +547,7 @@ async function crucesDeZona(torneo, zona, ids, { usuario, transaction: t } = {})
       sorteoInfo = { zona: zona.nombre, ...sorteo, semilla };
     }
   } else if (ids.length === 4) {
-    for (const c of fx.crucesZona4(ids)) {
+    for (const c of fx.crucesZona4(ids, torneo.zona4_segunda_ronda || 'cruzada')) {
       cruces.push({
         key: key(c.n), zona_id: zona.id, orden: c.n, pareja1_id: c.pareja1_id, pareja2_id: c.pareja2_id,
         ganador: c.ganador && { key: key(c.ganador.n), slot: c.ganador.slot },
@@ -765,6 +765,7 @@ async function tablasDeZonas(torneo, publico = false, d = null) {
     return {
       zona_id: z.id, categoria_id: z.categoria_id, genero: z.genero, nombre: z.nombre, tabla,
       pareja_sorteada_id: z.pareja_sorteada_id || null,
+      ...(!publico && { enfrentamientos: z.enfrentamientos || null }),
       // Zona Única: tabla por sets (1 punto por set), clasifican 1° y 2° a la final, sorteo manual
       ...(fmt.esZonaUnica(torneo) && { tabla_sets: true, clasifican: 2, desempate: z.desempate || null }),
       ...(z.sorteo && !publico && { sorteo: z.sorteo }),
@@ -1668,6 +1669,8 @@ async function fixture(torneo, { publico = true, categoria_id } = {}) {
     zonas: zonas.map(z => ({
       ...z,
       partidos: partidos.filter(p => p.zona_id === z.zona_id).sort((a, b) => a.orden - b.orden).map(serial),
+      // Zona de 4 (P1/P2 → P3/P4): armado actual, si se puede editar y la segunda ronda del torneo
+      ...(!publico && { zona4: require('./zonaEnfrentamientos').vista(torneo, { enfrentamientos: z.enfrentamientos }, partidos.filter(p => p.zona_id === z.zona_id), z.tabla.map(r => ({ id: r.pareja_id, numero_zona: r.numero_zona }))) }),
     })),
     llave,
     campeon: llave.find(r => r.ronda === 'final')?.partidos[0]?.resultado?.ganador_id ?? null,
