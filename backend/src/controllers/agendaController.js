@@ -117,18 +117,6 @@ function esReservaWhatsApp(booking) {
 // ── utilidades ────────────────────────────────────────────────────────────────
 
 // Genera slots de 60 min (hora en punto) entre apertura y cierre de la cancha
-function generateSlotsForField(horaApertura = '08:00', horaCierre = '02:00') {
-  const startH = parseInt(horaApertura.split(':')[0]);
-  const closeH = parseInt(horaCierre.split(':')[0]);
-  const endH   = closeH < startH ? closeH + 24 : closeH;
-  const slots  = [];
-  for (let h = startH; h < endH; h++) {
-    const d = h % 24;
-    slots.push(`${String(d).padStart(2, '0')}:00`);
-  }
-  return slots;
-}
-
 // Envuelve correctamente la medianoche: 23:00 + 60min = 00:00
 function addMinutes(hora, min) {
   const [h, m] = hora.split(':').map(Number);
@@ -167,8 +155,6 @@ async function getSlotsForField(req, res) {
 
     const apertura = field.hora_apertura || '08:00';
     const cierre   = field.hora_cierre   || '02:00';
-    const allHoras = generateSlotsForField(apertura, cierre);
-
     // Traer todos los time_slots del día con su booking asociado
     const existingSlots = await TimeSlot.findAll({
       where: { field_id: fieldId, fecha: date, estado: 'ocupado' },
@@ -180,44 +166,39 @@ async function getSlotsForField(req, res) {
       }, ...INCLUDE_BLOQUEOS],
     });
 
-    const slotMap = {};
-    existingSlots.forEach(s => { slotMap[s.hora] = s; });
-    // Turnos que no empiezan en punto (chatbot con horarios cada 30', p. ej. 09:30–11:00): la grilla de la
-    // agenda es por hora → se muestran en cada hora que tocan (sin cambiar la grilla ni los datos)
-    const disp = require('../services/disponibilidad');
-    const ap = disp.horaApertura(field);
-    for (const s of existingSlots) {
-      if (allHoras.includes(s.hora)) continue;
-      const b = s.booking;
-      const ini = disp.logico(b?.hora_inicio || s.hora, ap);
-      let fin = b?.hora_fin ? disp.logico(b.hora_fin, ap) : ini + 60;
-      if (fin <= ini) fin += 1440;
-      for (const h of allHoras) {
-        const hm = disp.logico(h, ap);
-        if (hm < fin && ini < hm + 60 && !slotMap[h]) slotMap[h] = s;
-      }
-    }
     const escuelaDe = await escuelasPorTurnoFijo(existingSlots.map(s => s.booking?.recurring_id));
 
-    const slots = allHoras.map(hora => {
-      const existing = slotMap[hora];
+    // Grilla según el intervalo del complejo (Configuración de Chatbot: 60 ó 30 minutos, única fuente) y
+    // ocupación por RANGO real (services/disponibilidad): una reserva 09:30–11:00 ocupa 3 filas de 30' (o se
+    // ve desde la fila de las 09:00 en la grilla de 60'), sin dividirla ni cambiar su duración.
+    const disp = require('../services/disponibilidad');
+    const paso = await disp.intervaloComplejo(complexId);
+    const ap = disp.horaApertura(field);
+    const ocupacion = disp.intervalosDeFilas(existingSlots, ap);
+    const filaEn = (t) => ocupacion.find(([a, b]) => a < t + paso && t < b);
+
+    const slots = disp.filasGrilla(field, paso).map((t) => {
+      const hora = disp.toHHMM(t);
+      const oc = filaEn(t);
+      const existing = oc?.[2] ?? null;
       const past     = isPast(date, hora, apertura);
       const booking  = existing?.booking ?? null;
       const bloqueo  = booking ? null : bloqueoDe(existing);
-      // Primer turno del bloque: la hora anterior no pertenece a la misma clase/partido
-      const previo = bloqueoDe(slotMap[addMinutes(hora, -60)]);
-      const esPrimeroBloque = Boolean(bloqueo) && !(previo && previo.tipo === bloqueo.tipo && previo.id === bloqueo.id);
+      // Primera fila del bloque: la que contiene su inicio (la anterior no pertenece a la misma ocupación)
+      const previo = filaEn(t - paso)?.[2];
+      const empiezaAca = Boolean(oc) && previo !== existing;
+      const esPrimeroBloque = Boolean(bloqueo) && !(previo && bloqueoDe(previo)?.tipo === bloqueo.tipo && bloqueoDe(previo)?.id === bloqueo.id);
 
       return {
         hora,
-        hora_fin:         addMinutes(hora, 60),
+        hora_fin:         disp.toHHMM(t + paso),
         estado:           existing ? 'ocupado' : (past ? 'pasado' : 'libre'),
         time_slot_id:     existing?.id ?? null,
         booking_id:       booking?.id ?? null,
         booking,
-        // primer slot de una reserva: es donde se muestra el botón de cancelar
-        isFirstOfBooking: booking ? (booking.hora_inicio === hora || (!allHoras.includes(booking.hora_inicio) && String(booking.hora_inicio).slice(0, 2) === hora.slice(0, 2))) : false,
-        // hora de fin real de la reserva (puede abarcar varios slots)
+        // primera fila de una reserva: es donde se muestra el detalle y el botón de cancelar
+        isFirstOfBooking: booking ? empiezaAca : false,
+        // hora de fin real de la reserva (puede abarcar varias filas)
         hora_fin_reserva: booking?.hora_fin ?? bloqueo?.hora_fin ?? null,
         // Clase de profesor / partido de torneo que ocupa el turno (sin booking)
         bloqueo,
@@ -230,7 +211,7 @@ async function getSlotsForField(req, res) {
       };
     });
 
-    res.json({ field, slots });
+    res.json({ field, slots, intervalo: paso });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

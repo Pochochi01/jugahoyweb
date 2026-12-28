@@ -58,7 +58,9 @@ const borrarCredenciales = (id) => fs.rmSync(dirDe(id), { recursive: true, force
 async function abrirAuth(id) {
   if (authFactory) return authFactory(dirDe(id));
   const lib = await baileysLib.cargar();
-  fs.mkdirSync(dirDe(id), { recursive: true });
+  // Solo el usuario del proceso puede leer las credenciales (en Linux; en Windows se ignora el modo)
+  fs.mkdirSync(dirDe(id), { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(dirDe(id), 0o700); } catch { /* sin permisos para cambiarlo: se deja como está */ }
   return lib.useMultiFileAuthState(dirDe(id));
 }
 
@@ -258,6 +260,38 @@ async function enviarImagen(clubId, telefono, imagen, caption = '') {
   return sock.sendMessage(jid(telefono), { image, caption });
 }
 
+/**
+ * Mensaje INTERACTIVO (botones / lista / botón de enlace) con el formato nativeFlow de WhatsApp.
+ * Baileys 6.7.x ya no arma botones con sendMessage: se construye el proto y se envía con relayMessage.
+ * ⚠️ WhatsApp no garantiza que todos los clientes lo muestren (depende de app, versión y tipo de cuenta) y el
+ * envío "exitoso" no confirma que se vea: por eso es OPCIONAL (WHATSAPP_BAILEYS_BOTONES=1) y el adaptador
+ * siempre acepta la respuesta por número.
+ * @param {{header?:string, body:string, footer?:string, botones:Array<{name:string, params:object}>}} m
+ */
+async function enviarInteractivo(clubId, telefono, m) {
+  const sock = await socketListo(clubId);
+  const lib = await baileysLib.cargar();
+  const { proto, generateWAMessageFromContent } = lib;
+  const contenido = {
+    viewOnceMessage: {
+      message: {
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        interactiveMessage: proto.Message.InteractiveMessage.create({
+          ...(m.header && { header: proto.Message.InteractiveMessage.Header.create({ title: m.header, hasMediaAttachment: false }) }),
+          body: proto.Message.InteractiveMessage.Body.create({ text: m.body || ' ' }),
+          ...(m.footer && { footer: proto.Message.InteractiveMessage.Footer.create({ text: m.footer }) }),
+          nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
+            buttons: m.botones.map(b => ({ name: b.name, buttonParamsJson: JSON.stringify(b.params) })),
+          }),
+        }),
+      },
+    },
+  };
+  const msg = generateWAMessageFromContent(jid(telefono), contenido, { userJid: sock.user?.id });
+  await sock.relayMessage(msg.key.remoteJid, msg.message, { messageId: msg.key.id });
+  return msg;
+}
+
 /** Vigilancia: socket caído sin evento de cierre, o reconexión perdida. */
 function vigilar() {
   for (const s of sesiones.values()) {
@@ -296,7 +330,7 @@ function cerrarTodo() {
 }
 
 module.exports = {
-  restaurarClubes, isAvailable, conectar, estado, desconectar, enviarTexto, enviarImagen, vigilar, cerrarTodo,
+  restaurarClubes, isAvailable, conectar, estado, desconectar, enviarTexto, enviarImagen, enviarInteractivo, vigilar, cerrarTodo,
   // pruebas
   _sesiones: sesiones, _setAuthFactory: (f) => { authFactory = f; }, _dirDe: dirDe,
 };

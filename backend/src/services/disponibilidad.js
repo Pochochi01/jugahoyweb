@@ -69,6 +69,14 @@ async function intervalosOcupados(field, fecha, { transaction, lock = false, exc
     include: [{ model: Booking, as: 'booking', attributes: ['id', 'hora_inicio', 'hora_fin', 'estado'], required: false }],
     transaction, ...(lock && transaction && { lock: transaction.LOCK.UPDATE, skipLocked: false }),
   });
+  return intervalosDeFilas(filas, ap);
+}
+
+/**
+ * Filas de time_slots (con `booking` incluido) → intervalos [[ini, fin, fila]] sin repetir reservas.
+ * Reserva → su rango real; clase / partido / bloqueo sin reserva → 60' (o su hora_fin si la trae el bloqueo).
+ */
+function intervalosDeFilas(filas, ap) {
   const out = [];
   const vistos = new Set();
   for (const f of filas) {
@@ -86,6 +94,21 @@ async function intervalosOcupados(field, fecha, { transaction, lock = false, exc
     }
   }
   return out;
+}
+
+/** Filas de la grilla visual: cada `paso` minutos desde la apertura hasta el cierre (incluye la última fila parcial). */
+function filasGrilla(field, paso = 60) {
+  const [ini, fin] = ventana(field);
+  const out = [];
+  for (let t = Math.ceil(ini / paso) * paso; t < fin; t += paso) out.push(t);
+  return out;
+}
+
+/** Intervalo configurado del complejo (Configuración de Chatbot → única fuente para chatbot y agendas). */
+async function intervaloComplejo(complexId) {
+  const { ClubIntegration } = require('../models');
+  const row = await ClubIntegration.findOne({ where: { club_id: complexId }, attributes: ['chatbot_intervalo'] }).catch(() => null);
+  return intervaloValido(row?.chatbot_intervalo);
 }
 
 const chocan = (intervalos, ini, fin) => intervalos.some(([a, b]) => a < fin && ini < b);
@@ -113,5 +136,5 @@ async function conflictoReserva(field, fecha, hora, duracion, { transaction, exc
 
 module.exports = {
   DURACIONES, INTERVALOS, toMin, toHHMM, logico, ventana, horaApertura, normalizarDuraciones, intervaloValido,
-  inicios, celdas, intervalosOcupados, chocan, turnoLibre, conflictoReserva,
+  inicios, celdas, intervalosOcupados, intervalosDeFilas, filasGrilla, intervaloComplejo, chocan, turnoLibre, conflictoReserva,
 };

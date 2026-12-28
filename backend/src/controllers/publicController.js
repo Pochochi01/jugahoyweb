@@ -122,70 +122,52 @@ async function getComplexSlots(req, res) {
     const fields = complex.fields || [];
     if (fields.length === 0) return res.json({ complex, date, slots: [] });
 
-    const fieldIds = fields.map(f => f.id);
-    const occupiedSlots = await TimeSlot.findAll({
-      where: { field_id: { [Op.in]: fieldIds }, fecha: date, estado: 'ocupado' },
-      attributes: ['field_id', 'hora'],
-    });
-    const occupiedSet = new Set(occupiedSlots.map(s => `${s.field_id}:${s.hora}`));
-
+    // Ocupación por RANGO real e intervalo del complejo (services/disponibilidad: mismo criterio que el
+    // chatbot y la agenda del administrador → las tres muestran los mismos horarios)
+    const disp = require('../services/disponibilidad');
+    const paso = await disp.intervaloComplejo(complex.id);
+    const ocupacion = new Map();
+    for (const f of fields) ocupacion.set(f.id, await disp.intervalosOcupados(f, date));
     const now = new Date();
-    const grouped = generateSlots().map(hora => {
-      // Slots 00:00-07:59 pertenecen al día siguiente del calendario
-      const [h] = hora.split(':').map(Number);
-      const slotDt = new Date(`${date}T${hora}:00`);
-      if (h < 8) slotDt.setDate(slotDt.getDate() + 1);
-      if (slotDt <= now) return null;
-      const freeFields = fields
-        .filter(f =>
-          f.activa !== false &&
-          isWithinFieldHours(hora, f.hora_apertura || '08:00', f.hora_cierre || '02:00') &&
-          !occupiedSet.has(`${f.id}:${hora}`)
-        )
-        .map(f => ({
-          id: f.id, nombre: f.nombre, deporte: f.deporte,
-          techada: f.techada, dimensiones: f.dimensiones,
-          duraciones_permitidas: f.duraciones_permitidas || [60],
-          precios_por_duracion:  f.precios_por_duracion  || {},
-          precio_base: f.precio_base,
-          sena_monto: f.sena_monto,   // para ofrecer "pagar seña" en el modal
-        }));
-      if (freeFields.length === 0) return null;
-      return { hora, hora_fin: addMinutes(hora, 60), count: freeFields.length, fields: freeFields };
-    }).filter(Boolean);
-
-    // ── Agrupado POR CANCHA: rango horario + turnos disponibles ──
-    // Para cada cancha, calcula sus horarios de inicio libres (alineados a su
-    // duración de turno) dentro de su rango de apertura/cierre.
-    const isFreeAt = (fieldId, hora) => {
-      const [hh] = hora.split(':').map(Number);
-      const slotDt = new Date(`${date}T${hora}:00`);
-      if (hh < 8) slotDt.setDate(slotDt.getDate() + 1);
-      return slotDt > now && !occupiedSet.has(`${fieldId}:${hora}`);
+    const futuro = (f, hora) => {
+      const slotDt = new Date(`${date}T${hora}:00-03:00`);
+      if (Math.floor(disp.toMin(hora) / 60) < disp.horaApertura(f)) slotDt.setDate(slotDt.getDate() + 1);
+      return slotDt > now;
     };
+    const durMin = (f) => Math.min(...disp.normalizarDuraciones(f.duraciones_permitidas));
+    const libre = (f, hora, dur) => futuro(f, hora) && disp.turnoLibre(f, ocupacion.get(f.id), hora, dur).ok;
+    const info = (f) => ({
+      id: f.id, nombre: f.nombre, deporte: f.deporte,
+      techada: f.techada, dimensiones: f.dimensiones,
+      duraciones_permitidas: disp.normalizarDuraciones(f.duraciones_permitidas),
+      precios_por_duracion:  f.precios_por_duracion  || {},
+      precio_base: f.precio_base,
+      sena_monto: f.sena_monto,   // para ofrecer "pagar seña" en el modal
+    });
 
+    // ── Agrupado POR HORARIO (cada `paso` minutos): canchas con al menos su duración mínima libre ──
+    const porHora = new Map();
+    for (const f of fields) {
+      if (f.activa === false) continue;
+      for (const hora of disp.inicios(f, durMin(f), paso)) {
+        if (!libre(f, hora, durMin(f))) continue;
+        if (!porHora.has(hora)) porHora.set(hora, { t: disp.logico(hora, disp.horaApertura(f)), fields: [] });
+        porHora.get(hora).fields.push(info(f));
+      }
+    }
+    const grouped = [...porHora.entries()].sort((a, b) => a[1].t - b[1].t)
+      .map(([hora, g]) => ({ hora, hora_fin: addMinutes(hora, paso), count: g.fields.length, fields: g.fields }));
+
+    // ── Agrupado POR CANCHA: rango horario + turnos de inicio libres ──
+    // Intervalo 60: como siempre, turnos alineados a la duración de turno de la cancha. Intervalo 30: cada 30'.
     const canchas = fields.map(f => {
       const apertura = f.hora_apertura || '08:00';
       const cierre   = f.hora_cierre   || '02:00';
       const turno    = parseInt(f.duracion_turno) || 60;
-      const step     = Math.max(1, Math.round(turno / 60)); // slots de 60 min por turno
-      const grid     = fieldGrid(apertura, cierre);
-
-      const starts = [];
-      for (let i = 0; i + step <= grid.length; i += step) {
-        const chunk = grid.slice(i, i + step);
-        if (chunk.every(h => isFreeAt(f.id, h))) {
-          starts.push({ hora: chunk[0], hora_fin: addMinutes(chunk[0], turno) });
-        }
-      }
-
+      const step     = paso === 60 ? Math.max(60, Math.round(turno / 60) * 60) : paso;
+      const starts = disp.inicios(f, turno, step).filter(h => libre(f, h, turno)).map(h => ({ hora: h, hora_fin: addMinutes(h, turno) }));
       return {
-        id: f.id, nombre: f.nombre, deporte: f.deporte,
-        techada: f.techada, dimensiones: f.dimensiones,
-        precio_base: f.precio_base,
-        precios_por_duracion:  f.precios_por_duracion  || {},
-        duraciones_permitidas: f.duraciones_permitidas || [60],
-        sena_monto: f.sena_monto,
+        ...info(f),
         duracion_turno: turno,
         rango: { desde: apertura, hasta: cierre, label: `de ${apertura.slice(0, 2)} a ${cierre.slice(0, 2)} hs` },
         count: starts.length,
@@ -194,7 +176,7 @@ async function getComplexSlots(req, res) {
     }).filter(c => c.count > 0);
 
     // JSON normalizado: dos agrupaciones listas para el frontend.
-    res.json({ complex: await sanitizeComplexes(complex), date, slots: grouped, canchas });
+    res.json({ complex: await sanitizeComplexes(complex), date, slots: grouped, canchas, intervalo: paso });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

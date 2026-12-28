@@ -26,7 +26,7 @@ const hasta = async (fn, ms = 2000) => { const t0 = Date.now(); while (Date.now(
   // Socket simulado: emite eventos como Baileys
   ent.setSocketFactory(() => {
     const ev = new EventEmitter();
-    const sock = { ev, user: null, ws: { isOpen: true, isConnecting: false }, ended: false, end() { this.ended = true; }, logout: async () => {}, sendMessage: async () => ({}) };
+    const sock = { ev, user: null, ws: { isOpen: true, isConnecting: false }, ended: false, end() { this.ended = true; }, logout: async () => {}, enviados: [], async sendMessage(j, c) { this.enviados.push({ tipo: 'texto', c }); return { key: { id: 'T' } }; }, async relayMessage(j, msg) { if (this.fallarRelay) throw new Error('relay rechazado'); this.enviados.push({ tipo: 'interactivo', msg }); return 'R'; } };
     sockets.push(sock);
     return sock;
   });
@@ -133,6 +133,51 @@ const hasta = async (fn, ms = 2000) => { const t0 = Date.now(); while (Date.now(
     // Desvincular a pedido del administrador
     await svc.desconectar(202);
     ok(!fs.existsSync(svc._dirDe(202)) && (await svc.estado(202)).estado === 'desconectado', 'desvincular: borra solo la sesión de ese complejo');
+    // ── Botones interactivos (Fase 2) ──
+    const adapter = require('../src/services/chat/baileysChatAdapter');
+    const wa = require('../src/services/whatsappService');
+    vincular(303);
+    await svc.conectar(303);
+    abrir(sockets.at(-1), '5493817777777');
+    const sk = sockets.at(-1);
+    const TEL = '5493810001111';
+    const menu = { to: TEL, type: 'interactive', interactive: { type: 'button', body: { text: '¿En qué podemos ayudarte?' }, action: { buttons: [{ type: 'reply', reply: { id: 'menu_turnos', title: 'Reservar turno' } }, { type: 'reply', reply: { id: 'menu_misturnos', title: 'Mis turnos' } }] } } };
+    // Sin la opción activada: menú numerado (comportamiento actual)
+    delete process.env.WHATSAPP_BAILEYS_BOTONES;
+    await adapter.send(menu, { clubId: 303 });
+    ok(sk.enviados.at(-1).tipo === 'texto' && /\*1\.\* Reservar turno/.test(sk.enviados.at(-1).c.text) && /\*0\*/.test(sk.enviados.at(-1).c.text), 'botones: por defecto se mantiene el menú numerado (con "0" para volver al menú)');
+    process.env.WHATSAPP_BAILEYS_BOTONES = '1';
+    await adapter.send(menu, { clubId: 303 });
+    const im = sk.enviados.at(-1).msg?.viewOnceMessage?.message?.interactiveMessage;
+    const btns = im?.nativeFlowMessage?.buttons || [];
+    ok(sk.enviados.at(-1).tipo === 'interactivo' && btns.length === 2 && btns[0].name === 'quick_reply' && JSON.parse(btns[0].buttonParamsJson).id === 'menu_turnos', '1: menú principal como botones nativeFlow (quick_reply) con ID interno estable');
+    // Lista (duraciones / horarios) → single_select con los mismos ids
+    const lista = wa.buildRowsListMessage(TEL, { headerText: 'Duración', bodyText: '¿Cuánto tiempo?', footerText: 'x', button: 'Ver duraciones', sectionTitle: 'Duración', rows: [60, 90, 120].map(d => ({ id: `dur_20270101_tarde__${d}`, title: `${d} minutos` })) });
+    await adapter.send(lista, { clubId: 303 });
+    const sel = JSON.parse(sk.enviados.at(-1).msg.viewOnceMessage.message.interactiveMessage.nativeFlowMessage.buttons[0].buttonParamsJson);
+    ok(sel.sections[0].rows.map(r => r.id).join() === 'dur_20270101_tarde__60,dur_20270101_tarde__90,dur_20270101_tarde__120', '2: submenú (duraciones) como lista desplegable single_select');
+    // Enlace → botón cta_url con la MISMA URL
+    const url = 'https://jugahoy.example/reservas/123?token=abc&x=1';
+    await adapter.send({ to: TEL, type: 'interactive', interactive: { type: 'cta_url', body: { text: 'Podés consultar tu reserva acá' }, action: { name: 'cta_url', parameters: { display_text: 'Ver mi reserva', url } } } }, { clubId: 303 });
+    const cta = JSON.parse(sk.enviados.at(-1).msg.viewOnceMessage.message.interactiveMessage.nativeFlowMessage.buttons[0].buttonParamsJson);
+    ok(cta.url === url && cta.display_text === 'Ver mi reserva', '4: enlace como botón "Ver mi reserva" que abre exactamente la misma URL');
+    // Respuesta por botón → ID (no el texto visible)
+    const rId = adapter.entrante(303, { key: { id: 'B1', remoteJid: `${TEL}@s.whatsapp.net` }, message: { interactiveResponseMessage: { nativeFlowResponseMessage: { name: 'quick_reply', paramsJson: JSON.stringify({ id: 'menu_turnos' }) } } } });
+    ok(rId?.interactive?.button_reply?.id === 'menu_turnos', '3: tocar un botón llega al chatbot con su ID interno');
+    const rSel = adapter.entrante(303, { key: { id: 'B2', remoteJid: `${TEL}@s.whatsapp.net` }, message: { interactiveResponseMessage: { nativeFlowResponseMessage: { name: 'single_select', paramsJson: JSON.stringify({ id: 'dur_20270101_tarde__90' }) } } } });
+    ok(rSel?.interactive?.list_reply?.id === 'dur_20270101_tarde__90', '3: elegir de la lista llega como list_reply con su ID');
+    const rConf = adapter.entrante(303, { key: { id: 'B3', remoteJid: `${TEL}@s.whatsapp.net` }, message: { interactiveResponseMessage: { nativeFlowResponseMessage: { paramsJson: JSON.stringify({ id: 'confirm_20270101_1_0930_90' }) } } } });
+    ok(rConf?.interactive?.button_reply?.id === 'confirm_20270101_1_0930_90', '3: "Confirmar" llega como button_reply (mismo flujo de confirmación)');
+    // Respaldo numérico: aunque se mandaron botones, responder "2" funciona
+    const rNum = adapter.entrante(303, { key: { id: 'N1', remoteJid: `${TEL}@s.whatsapp.net` }, message: { conversation: '2' } });
+    ok(rNum?.interactive?.list_reply?.id === 'dur_20270101_tarde__90', '5: respaldo: responder con el número sigue funcionando');
+    ok(adapter.entrante(303, { key: { id: 'N0', remoteJid: `${TEL}@s.whatsapp.net` }, message: { conversation: '0' } })?.text?.body === 'hola', '5: "0" vuelve al menú principal');
+    // Si los botones fallan → se manda el menú numerado (no se corta la reserva)
+    sk.fallarRelay = true;
+    await adapter.send(menu, { clubId: 303 });
+    ok(sk.enviados.at(-1).tipo === 'texto' && /Reservar turno/.test(sk.enviados.at(-1).c.text), '5: si el envío de botones falla, sale el menú numerado');
+    delete process.env.WHATSAPP_BAILEYS_BOTONES;
+
   } catch (e) {
     console.error(e); fallas++;
   } finally {

@@ -28,25 +28,26 @@ function addMinutes(hora, min) {
  *   Las de MercadoPago aparecen solas si el complejo está conectado por OAuth;
  *   los montos los calcula el servidor (seña de la cancha o % del complejo).
  */
-export default function BookingModal({ slot, field, allSlots, onConfirm, onClose, playerMode = false, cargarOpcionesPago, playerData = {}, soloPagoOnline = false }) {
+export default function BookingModal({ slot, field, allSlots, paso = 60, onConfirm, onClose, playerMode = false, cargarOpcionesPago, playerData = {}, soloPagoOnline = false }) {
   // Duraciones que permite la cancha (default: todas)
   const fieldDuraciones = field?.duraciones_permitidas?.length
     ? field.duraciones_permitidas.map(Number).map(d => (d <= 4 ? d * 60 : d))   // compatibilidad: valores viejos en horas
     : [60, 120];
 
   // Calcular qué duraciones son realmente disponibles desde este slot
+  // Filas de la grilla que cubre cada duración (intervalo del complejo: 60 ó 30'), buscadas por HORA real
+  // (no por posición: la lista puede traer solo los horarios libres). El backend vuelve a validar el rango exacto.
   const duracionesDisponibles = useMemo(() => {
-    const startIdx = allSlots.findIndex(s => s.hora === slot.hora);
+    const porHora = new Map(allSlots.map(s => [s.hora, s]));
     return TODAS_DURACIONES.filter(d => {
       if (!fieldDuraciones.includes(d.value)) return false;
-      const slotsNecesarios = Math.ceil(d.value / 60);   // turnos de la grilla horaria que toca (90' → 2)
-      for (let i = 0; i < slotsNecesarios; i++) {
-        const s = allSlots[startIdx + i];
+      for (let i = 0; i < Math.ceil(d.value / paso); i++) {
+        const s = porHora.get(addMinutes(slot.hora, i * paso));
         if (!s || s.estado !== 'libre' || s.past) return false;
       }
       return true;
     });
-  }, [slot.hora, allSlots, fieldDuraciones]);
+  }, [slot.hora, allSlots, fieldDuraciones, paso]);
 
   const [duracion, setDuracion] = useState(duracionesDisponibles[0]?.value ?? null);
   const [form, setForm] = useState({

@@ -50,6 +50,7 @@ export default function ComplexSlotsPage() {
   const [canchas,  setCanchas]  = useState([]);   // agrupado por cancha
   const [loading,  setLoading]  = useState(true);
   const [allSlots, setAllSlots] = useState([]);  // para BookingModal
+  const [paso,     setPaso]     = useState(60);  // intervalo de horarios del complejo (60 ó 30)
   const [selected, setSelected] = useState(null); // { slot, field }
   const [isFav,    setIsFav]    = useState(false);
   const [favBusy,  setFavBusy]  = useState(false);
@@ -101,6 +102,7 @@ export default function ComplexSlotsPage() {
       .then(data => {
         setSlots(data.slots || []);
         setCanchas(data.canchas || []);
+        setPaso(data.intervalo || 60);
         // Construir lista plana para BookingModal (verificación de disponibilidad)
         const flat = [];
         (data.slots || []).forEach(s => {
@@ -557,6 +559,7 @@ export default function ComplexSlotsPage() {
               : []
             )
           )}
+          paso={paso}
           onConfirm={handleConfirm}
           onClose={() => setSelected(null)}
           playerMode

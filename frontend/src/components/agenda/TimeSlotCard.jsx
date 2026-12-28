@@ -148,7 +148,8 @@ export default function TimeSlotCard({ slot, onSelect, onManage, onCancel, onNoS
             <div className="flex items-center gap-1.5 min-w-0">
               <Clock className={`w-3.5 h-3.5 shrink-0 ${S.icon}`} />
               <span className={`text-sm tabular-nums font-semibold ${S.time}`}>
-                {slot.hora}
+                {/* hora REAL de inicio (en la grilla de 60' una reserva de las 09:30 cae en la fila de las 09:00) */}
+                {slot.booking.hora_inicio || slot.hora}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">

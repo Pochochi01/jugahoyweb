@@ -154,7 +154,7 @@ export default function ChatbotConfig({ complexId }) {
               <div className="flex flex-wrap items-center gap-2">
                 {['desconectado', 'requiere_vinculacion', 'error'].includes(bs.estado) && (
                   <button className="btn-primary btn-sm" disabled={ocupado} onClick={() => baileys('conectar')}>
-                    {bs.vinculado ? <><RefreshCw className="w-4 h-4" /> Reintentar conexión</> : <><QrCode className="w-4 h-4" /> Generar QR</>}
+                    {bs.vinculado ? <><RefreshCw className="w-4 h-4" /> Reconectar WhatsApp</> : <><QrCode className="w-4 h-4" /> Generar QR</>}
                   </button>
                 )}
                 {bs.estado === 'reconectando' && (

@@ -260,6 +260,7 @@ export default function AgendaTab({ complexId }) {
   const [selectedField, setSelectedField] = useState(null);
   const [date,          setDate]          = useState(today());
   const [slots,         setSlots]         = useState([]);
+  const [paso,          setPaso]          = useState(60);   // intervalo del complejo (Configuración de Chatbot)
   const [loading,       setLoading]       = useState(false);
   const [selectedSlot,  setSelectedSlot]  = useState(null);
   const [linkPago,      setLinkPago]      = useState(null);   // { pago, booking } tras reservar con seña/total
@@ -287,7 +288,7 @@ export default function AgendaTab({ complexId }) {
     if (!selectedField) return;
     setLoading(true);
     agendaService.getSlots(complexId, selectedField.id, date)
-      .then(data => setSlots(data.slots || []))
+      .then(data => { setSlots(data.slots || []); setPaso(data.intervalo || 60); })
       .catch(() => setSlots([]))
       .finally(() => setLoading(false));
   }, [complexId, selectedField, date]);
@@ -511,6 +512,7 @@ export default function AgendaTab({ complexId }) {
           slot={selectedSlot}
           field={selectedField}
           allSlots={slots}
+          paso={paso}
           onConfirm={handleConfirmBooking}
           onClose={() => setSelectedSlot(null)}
           cargarOpcionesPago={(duracion, monto) => agendaService.opcionesPago(complexId, { field_id: selectedField.id, duracion, monto })}
