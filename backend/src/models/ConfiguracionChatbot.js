@@ -13,6 +13,12 @@ const ConfiguracionChatbot = sequelize.define('ConfiguracionChatbot', {
   complex_id:         { type: DataTypes.INTEGER, allowNull: false, unique: true },
   hora_recordatorio:  { type: DataTypes.STRING(5), allowNull: true, defaultValue: null },
   horas_confirmacion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 3 },
+  // Notificaciones push (por complejo)
+  push_recordatorios:           { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  push_recordatorio_normal_min: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 120 },
+  push_recordatorio_fijo_min:   { type: DataTypes.INTEGER, allowNull: false, defaultValue: 120 },
+  push_cancelacion:             { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  push_lista_espera:            { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
 }, { tableName: 'configuracion_chatbot' });
 
 module.exports = ConfiguracionChatbot;

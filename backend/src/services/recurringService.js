@@ -72,10 +72,22 @@ async function darDeBaja(complexId, id) {
   await tpl.update({ activo: false });
 
   const hoy = todayAR();
-  const futuras = await Booking.findAll({ where: { recurring_id: id, fecha: { [Op.gte]: hoy }, estado: { [Op.ne]: 'cancelado' } } });
+  const futuras = await Booking.findAll({ where: { recurring_id: id, fecha: { [Op.gte]: hoy }, estado: { [Op.ne]: 'cancelado' } }, order: [['fecha', 'ASC']] });
+  const liberadas = [];
   for (const b of futuras) {
+    const slots = await TimeSlot.findAll({ where: { booking_id: b.id }, attributes: ['hora'] });
+    liberadas.push({ fecha: b.fecha, horas: slots.map(s => s.hora), field_id: b.field_id });
     await TimeSlot.destroy({ where: { booking_id: b.id } });
     await b.destroy();
+  }
+  // Avisos (best-effort, después de liberar): push al titular y lista de espera por cada horario liberado.
+  if (futuras.length) {
+    require('./notifications/pushTurnos').notificarBajaTurnoFijo(tpl, futuras).catch(() => {});
+    const waitlist = require('./waitlistService');
+    const field = await require('../models').Field.findByPk(futuras[0].field_id, { attributes: ['deporte'] }).catch(() => null);
+    for (const l of liberadas) for (const hora of l.horas) {
+      waitlist.notificarLiberado(complexId, { field_id: l.field_id, fecha: l.fecha, hora, deporte: field?.deporte }).catch(() => {});
+    }
   }
   return { tpl, eliminadas: futuras.length };
 }

@@ -60,6 +60,8 @@ async function liquidarReserva(complexId, bookingId, body = {}, usuario = {}) {
     asignaciones: body.asignaciones || {}, conceptoCancha: `Cancha ${b.field?.nombre || ''} ${b.fecha} ${b.hora_inicio}`.replace(/\s+/g, ' ').trim(),
   });
   const vista = { booking: { id: b.id, fecha: b.fecha, hora: b.hora_inicio, cancha: b.field?.nombre, cliente: b.nombre_cliente, monto: canchaTotal, pagado_online: pagadoOnline }, ...resultado, consumos_detalle: consumos };
+  // Cobro por partes en curso (libro de pagos del turno): no mezclar con una liquidación nueva.
+  if (body.generar && await m.BookingPago.count({ where: { booking_id: b.id, estado: 'confirmado' } })) throw httpError(409, 'El turno ya tiene pagos registrados desde "Cobrar turno".');
   if (!body.generar) return vista;
   if (resultado.total <= 0) throw httpError(409, 'No hay importe para cobrar.');
 

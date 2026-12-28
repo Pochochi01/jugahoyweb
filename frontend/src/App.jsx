@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import AOS from 'aos';
 
@@ -24,6 +24,7 @@ import ProtectedRoute     from './components/ProtectedRoute';
 import ChatTurnosPage     from './pages/player/ChatTurnosPage';
 import MisTurnosWaPage    from './pages/player/MisTurnosWaPage';
 import PWABadge           from './components/PWABadge';
+import InstallPWA         from './components/pwa/InstallPWA';
 import { TorneosListPage, TorneoPublicPage, TorneoTicketPage } from './pages/torneos/TorneoPublicPages';
 import { OrganizadorLogin, OrganizadorPanel } from './pages/organizador/OrganizadorPages';
 import { ProfesorLogin, ProfesorPanel } from './pages/profesor/ProfesorPages';
@@ -33,6 +34,13 @@ import GymSocioPage from './pages/GymSocioPage';
 import MercadoPagoCallbackPage from './pages/MercadoPagoCallbackPage';
 import ActividadesPage from './pages/ActividadesPage';
 
+// Invitación a instalar la PWA en todo el sitio (el Portal de Jugador y las páginas de pago tienen la suya / no la muestran).
+function InvitacionInstalar() {
+  const { pathname } = useLocation();
+  if (pathname.startsWith('/jugador') || pathname.startsWith('/pay/')) return null;
+  return <InstallPWA />;
+}
+
 export default function App() {
   useEffect(() => {
     AOS.init({ duration: 700, once: true, easing: 'ease-out-cubic' });
@@ -41,6 +49,7 @@ export default function App() {
   return (
     <>
     <PWABadge />
+    <InvitacionInstalar />
     <Routes>
       {/* Públicas */}
       <Route path="/"                 element={<HomePage />} />

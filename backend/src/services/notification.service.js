@@ -54,9 +54,10 @@ async function removeSubscription(endpoint) {
  * @returns {Promise<{sent:number, pruned:number}>}
  */
 async function sendToUser(userId, payload) {
-  if (!configured || !userId) return { sent: 0, pruned: 0 };
+  if (!configured || !userId) return { sent: 0, pruned: 0, failed: 0, total: 0 };
   const subs = await PushSubscription.findAll({ where: { user_id: userId } });
-  let sent = 0, pruned = 0;
+  let sent = 0, pruned = 0, failed = 0;
+  const errores = [];
 
   await Promise.all(subs.map(async (s) => {
     try {
@@ -67,11 +68,12 @@ async function sendToUser(userId, payload) {
       if (err.statusCode === 404 || err.statusCode === 410) {
         await s.destroy(); pruned++;
       } else {
+        failed++; errores.push(String(err.statusCode || err.message).slice(0, 80));
         console.error('[push] error:', err.statusCode, err.body || err.message);
       }
     }
   }));
-  return { sent, pruned };
+  return { sent, pruned, failed, total: subs.length, errores };
 }
 
 /**

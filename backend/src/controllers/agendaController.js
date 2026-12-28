@@ -4,8 +4,9 @@ const {
   RecurringBooking, BookingConsumo, CantinaProducto, CantinaVenta,
   CantinaDetalleVenta, CantinaMovimiento, sequelize,
   HorarioProfesor, Profesor, Alumno, TorneoPartido, Torneo, TorneoPareja, TorneoJugador,
-  Escuela, EscuelaCategoria, EscuelaHorario,
+  Escuela, EscuelaCategoria, EscuelaHorario, BookingJugador, BookingPago,
 } = require('../models');
+const cobroTurno = require('../services/cobros/cobroTurno');
 
 /**
  * Entrenamientos de escuela: cada horario de escuela es un turno fijo
@@ -395,17 +396,9 @@ async function cancelBooking(req, res) {
         .catch(err => console.error('[waitlist] notificar:', err.message));
     }
 
-    // Push al jugador: su turno fue cancelado por el complejo (si era reserva web).
-    if (booking.user_id) {
-      notifService.sendToUserAsync(booking.user_id, {
-        tipo:   'cancelacion',
-        titulo: 'Turno cancelado ❌',
-        body:   `Tu turno del ${booking.fecha} ${booking.hora_inicio}–${booking.hora_fin} en ${booking.field?.nombre || 'la cancha'} fue cancelado por el complejo.`,
-        url:    '/mis-turnos',
-        data:   { cancha_id: booking.field_id, cancha_nombre: booking.field?.nombre, fecha: booking.fecha, hora: booking.hora_inicio, booking_id: booking.id },
-        actions: [{ action: 'ver', title: 'Ver mis turnos' }],
-      });
-    }
+    // Push al jugador (turno normal o fijo), ya confirmada la cancelación. Cola persistente con dedupe
+    // y respeta la configuración del complejo y las preferencias del usuario.
+    if (booking.user_id) require('../services/notifications/pushTurnos').notificarCancelacion(booking, { motivo }).catch(() => {});
 
     // Aviso por el chatbot (WhatsApp oficial del club) al número del turno,
     // venga la reserva del bot, la web o el panel (best-effort, no bloquea).
@@ -892,6 +885,8 @@ async function getTurnoDetalle(req, res) {
       consumos,
       // cancha = saldo a cobrar en el complejo (total − pagado online)
       totales: { cancha, cancha_total: canchaTotal, pagado_online: pagadoOnline, consumos: totalConsumos, total: cancha + totalConsumos },
+      // Estado del cobro por partes (fuente única: services/cobros/cobroTurno)
+      cobro: await cobroTurno.estado(complexId, bookingId).catch(() => null),
     });
   } catch (err) { res.status(500).json({ message: err.message }); }
 }
@@ -921,7 +916,10 @@ async function agregarConsumos(req, res) {
     }
     const r = await findBookingDelComplejo(complexId, bookingId, { transaction: t });
     if (r.error) { await t.rollback(); return res.status(r.error).json({ message: r.message }); }
-    if (r.booking.cobrado) { await t.rollback(); return res.status(409).json({ message: 'El turno ya fue cobrado. No se pueden agregar consumos.' }); }
+    // Con el cobro por partes se pueden agregar consumos aunque ya se haya pagado: el saldo se reabre
+    // sin borrar los pagos. Solo los turnos cobrados con el sistema anterior quedan cerrados.
+    const ctx = await cobroTurno.cargar(complexId, bookingId, { transaction: t, lock: true });
+    if (cobroTurno.esLegacy(ctx.booking, ctx.pagos)) { await t.rollback(); return res.status(409).json({ message: 'El turno ya fue cobrado. No se pueden agregar consumos.' }); }
     if (['cancelado', 'rechazado'].includes(r.booking.estado)) {
       await t.rollback(); return res.status(409).json({ message: `El turno está "${r.booking.estado}".` });
     }
@@ -935,20 +933,38 @@ async function agregarConsumos(req, res) {
       if (cant > num(producto.stock)) { await t.rollback(); return res.status(409).json({ message: `Sin stock suficiente de "${producto.nombre}" (hay ${num(producto.stock)}).` }); }
 
       const precio = num(producto.precio_venta);
-      // Si ya existe una línea del mismo producto, acumular la cantidad.
-      const existente = await BookingConsumo.findOne({ where: { booking_id: bookingId, producto_id: producto.id }, transaction: t });
+      // Modalidad: compartido (se divide entre todos) o individual (solo un jugador del turno).
+      const modo = it.modo === 'individual' ? 'individual' : 'compartido';
+      let jugadorId = null;
+      if (modo === 'individual') {
+        if (it.jugador_id) jugadorId = Number(it.jugador_id);
+        else if (it.jugador_nombre) {   // nombre ingresado a mano → se vincula al turno sin duplicar
+          const norm = cobroTurno.normNombre(it.jugador_nombre);
+          const ya = ctx.jugadores.find(j => j.nombre_norm === norm);
+          if (ya) jugadorId = ya.id;
+          else {
+            const nombre = String(it.jugador_nombre).trim().replace(/\s+/g, ' ').slice(0, 120);
+            const nuevo = await BookingJugador.create({ booking_id: ctx.booking.id, complex_id: Number(complexId), nombre, nombre_norm: norm, orden: ctx.jugadores.length + 1 }, { transaction: t });
+            ctx.jugadores.push(nuevo); jugadorId = nuevo.id;
+          }
+        }
+        if (!jugadorId || !ctx.jugadores.some(j => j.id === jugadorId)) { await t.rollback(); return res.status(400).json({ message: 'Elegí a qué jugador del turno se asigna el consumo.' }); }
+      }
+      // Si ya existe una línea del mismo producto con la misma asignación (y sin venta generada), acumular.
+      const existente = await BookingConsumo.findOne({ where: { booking_id: bookingId, producto_id: producto.id, modo, jugador_id: jugadorId, cantina_venta_id: null }, transaction: t });
       if (existente) {
         const nuevaCant = num(existente.cantidad) + cant;
         await existente.update({ cantidad: nuevaCant, precio_unitario: precio, subtotal: precio * nuevaCant }, { transaction: t });
       } else {
         await BookingConsumo.create({
           booking_id: bookingId, producto_id: producto.id, nombre_producto: producto.nombre,
-          cantidad: cant, precio_unitario: precio, subtotal: precio * cant, usuario_id: req.user.id,
+          cantidad: cant, precio_unitario: precio, subtotal: precio * cant, usuario_id: req.user.id, modo, jugador_id: jugadorId,
         }, { transaction: t });
       }
       await moverStock({ producto, tipo: 'salida', motivo: 'venta', cantidad: cant, usuario_id: req.user.id, notas: `Consumo turno #${bookingId}` }, t);
     }
 
+    await cobroTurno.sincronizar(complexId, bookingId, t, req.user.id);   // reabre el saldo si estaba pagado
     await t.commit();
     const consumos = await BookingConsumo.findAll({ where: { booking_id: bookingId }, order: [['id', 'ASC']] });
     const totalConsumos = consumos.reduce((s, c) => s + num(c.subtotal), 0);
@@ -963,20 +979,50 @@ async function quitarConsumo(req, res) {
     const { complexId, bookingId, consumoId } = req.params;
     const r = await findBookingDelComplejo(complexId, bookingId, { transaction: t });
     if (r.error) { await t.rollback(); return res.status(r.error).json({ message: r.message }); }
-    if (r.booking.cobrado) { await t.rollback(); return res.status(409).json({ message: 'El turno ya fue cobrado.' }); }
+    const ctx = await cobroTurno.cargar(complexId, bookingId, { transaction: t, lock: true });
+    if (cobroTurno.esLegacy(ctx.booking, ctx.pagos)) { await t.rollback(); return res.status(409).json({ message: 'El turno ya fue cobrado.' }); }
 
     const consumo = await BookingConsumo.findOne({ where: { id: consumoId, booking_id: bookingId }, transaction: t });
     if (!consumo) { await t.rollback(); return res.status(404).json({ message: 'Consumo no encontrado.' }); }
+    if (consumo.cantina_venta_id) { await t.rollback(); return res.status(409).json({ message: 'Ese consumo ya fue cobrado y registrado como venta de cantina.' }); }
+    try { cobroTurno.validarSinExcedente(ctx, ctx.consumos.filter(x => x.id !== consumo.id)); }
+    catch (e) { await t.rollback(); return res.status(e.status || 409).json({ message: e.message }); }
 
     const producto = await CantinaProducto.findByPk(consumo.producto_id, { transaction: t, lock: true });
     if (producto) await moverStock({ producto, tipo: 'entrada', motivo: 'devolucion', cantidad: num(consumo.cantidad), usuario_id: req.user.id, notas: `Quita consumo turno #${bookingId}` }, t);
     await consumo.destroy({ transaction: t });
+    await cobroTurno.sincronizar(complexId, bookingId, t, req.user.id);
 
     await t.commit();
     const consumos = await BookingConsumo.findAll({ where: { booking_id: bookingId }, order: [['id', 'ASC']] });
     const totalConsumos = consumos.reduce((s, c) => s + num(c.subtotal), 0);
     res.json({ message: 'Consumo eliminado.', consumos, total_consumos: totalConsumos });
   } catch (err) { await t.rollback(); res.status(500).json({ message: err.message }); }
+}
+
+// PATCH /:complexId/turno/:bookingId/consumos/:consumoId — cambia la modalidad del consumo
+// { modo: 'compartido' } o { modo: 'individual', jugador_id }. No puede dejar pagos por encima de lo debido.
+async function asignarConsumo(req, res) {
+  const t = await sequelize.transaction();
+  try {
+    const { complexId, bookingId, consumoId } = req.params;
+    const { modo, jugador_id } = req.body || {};
+    if (!['compartido', 'individual'].includes(modo)) { await t.rollback(); return res.status(400).json({ message: 'Modalidad inválida.' }); }
+    const ctx = await cobroTurno.cargar(complexId, bookingId, { transaction: t, lock: true });
+    if (cobroTurno.esLegacy(ctx.booking, ctx.pagos)) { await t.rollback(); return res.status(409).json({ message: 'El turno ya fue cobrado.' }); }
+    const consumo = ctx.consumos.find(x => String(x.id) === String(consumoId));
+    if (!consumo) { await t.rollback(); return res.status(404).json({ message: 'Consumo no encontrado.' }); }
+    const jid = modo === 'individual' ? Number(jugador_id) : null;
+    if (modo === 'individual' && !ctx.jugadores.some(j => j.id === jid)) { await t.rollback(); return res.status(400).json({ message: 'El jugador no pertenece a este turno.' }); }
+    // Validación sobre el estado hipotético: ningún jugador puede quedar con pagos por encima de su total
+    const hipot = ctx.consumos.map(x => (x.id === consumo.id ? { ...x.get({ plain: true }), modo, jugador_id: jid } : x.get({ plain: true })));
+    const calc = cobroTurno.calcularDe({ ...ctx, consumos: hipot });
+    if (calc.excedente > 0 || calc.jugadores.some(j => j.excedente > 0)) { await t.rollback(); return res.status(409).json({ message: 'El cambio dejaría a un jugador con pagos por encima de lo que le corresponde. Anulá el pago antes.' }); }
+    await consumo.update({ modo, jugador_id: jid }, { transaction: t });
+    await cobroTurno.sincronizar(complexId, bookingId, t, req.user.id);
+    await t.commit();
+    res.json({ message: 'Consumo actualizado.', cobro: await cobroTurno.estado(complexId, bookingId) });
+  } catch (err) { await t.rollback(); res.status(err.status || 500).json({ message: err.message }); }
 }
 
 // POST /:complexId/turno/:bookingId/cobrar — finaliza el cobro del turno.
@@ -991,6 +1037,8 @@ async function cobrarTurno(req, res) {
     if (r.error) { await t.rollback(); return res.status(r.error).json({ message: r.message }); }
     const booking = r.booking;
     if (booking.cobrado) { await t.rollback(); return res.status(409).json({ message: 'El turno ya fue cobrado.' }); }
+    // Con pagos parciales registrados, el cierre único duplicaría ingresos: se sigue desde "Cobrar turno".
+    if (await BookingPago.count({ where: { booking_id: booking.id, estado: 'confirmado' }, transaction: t })) { await t.rollback(); return res.status(409).json({ message: 'El turno tiene pagos parciales registrados: continuá el cobro desde "Cobrar turno".' }); }
     // Cobro Jugahoy Pay en curso (QR por jugador): cobrarlo también acá duplicaría el ingreso en caja
     const payActivas = await require('../models').PayOrder.count({ where: { modulo: 'reserva', referencia_tipo: 'booking', referencia_id: booking.id, estado: ['pendiente', 'procesando', 'parcial', 'aprobado'] }, transaction: t });
     if (payActivas) { await t.rollback(); return res.status(409).json({ message: 'El turno tiene un cobro por QR (Jugahoy Pay) en curso: completalo o anulalo desde "Generar cobro".' }); }
@@ -1096,4 +1144,4 @@ async function cobrarTurno(req, res) {
 }
 
 module.exports = {
-  opcionesPagoTurno, getSlotsForField, reserveSlot, cancelBooking, getPendingBookings, confirmBooking, rejectBooking, markNoShow, correctNoShow, getConteoDia, getIncumplidos, habilitarIncumplido, crearTurnoFijo, listTurnosFijos, bajaTurnoFijo, getTurnoDetalle, listProductosDisponibles, agregarConsumos, quitarConsumo, cobrarTurno, getByComplex, create, update, remove };
+  opcionesPagoTurno, getSlotsForField, reserveSlot, cancelBooking, getPendingBookings, confirmBooking, rejectBooking, markNoShow, correctNoShow, getConteoDia, getIncumplidos, habilitarIncumplido, crearTurnoFijo, listTurnosFijos, bajaTurnoFijo, getTurnoDetalle, listProductosDisponibles, agregarConsumos, quitarConsumo, asignarConsumo, cobrarTurno, getByComplex, create, update, remove };

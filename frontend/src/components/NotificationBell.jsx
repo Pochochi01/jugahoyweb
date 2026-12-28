@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Bell, CheckCheck, X, CheckCircle, XCircle, CalendarClock } from 'lucide-react';
 import { notificationsService } from '../services/notificationsService';
 import PushToggle from './PushToggle';
+import PreferenciasNotificaciones from './notificaciones/PreferenciasNotificaciones';
 
 const TIPO_CONFIG = {
   nueva_reserva:      { icon: CalendarClock, color: 'text-info',    bg: 'bg-info/12' },
@@ -23,6 +24,7 @@ function timeAgo(dateStr) {
 export default function NotificationBell() {
   const [notifs, setNotifs] = useState([]);
   const [open,   setOpen]   = useState(false);
+  const [verPrefs, setVerPrefs] = useState(false);
   const [coords, setCoords] = useState(null); // posición del panel (fixed)
 
   const bellRef  = useRef(null);
@@ -153,10 +155,20 @@ export default function NotificationBell() {
         </div>
 
         {/* Barra de activación de notificaciones push */}
-        <div className="px-4 py-2 border-b border-border shrink-0 flex items-center justify-between">
+        <div className="px-4 py-2 border-b border-border shrink-0 flex items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">Notificaciones del dispositivo</span>
-          <PushToggle />
+          <div className="flex items-center gap-3">
+            <PushToggle />
+            <button onClick={() => setVerPrefs(v => !v)} className="text-xs text-primary hover:underline font-medium" aria-expanded={verPrefs}>
+              {verPrefs ? 'Listo' : 'Configurar'}
+            </button>
+          </div>
         </div>
+        {verPrefs && (
+          <div className="px-4 py-3 border-b border-border shrink-0 max-h-[55vh] overflow-y-auto">
+            <PreferenciasNotificaciones />
+          </div>
+        )}
 
         {/* Lista — scroll interno, altura fluida */}
         <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-border">

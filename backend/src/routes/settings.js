@@ -23,6 +23,15 @@ router.post('/:complexId/integrations/renew-meta', requireComplexAccess, require
 // Módulos autorizados del número de WhatsApp del club (agenda, reservas, torneos, …)
 router.get ('/:complexId/whatsapp-modulos', requireComplexAccess, requireRole('general_admin', 'complex_admin'), waModulosCtrl.listar);
 router.put ('/:complexId/whatsapp-modulos', requireComplexAccess, requireRole('general_admin', 'complex_admin'), waModulosCtrl.guardar);
+// Notificaciones push del complejo (anticipación de recordatorios, cancelaciones, lista de espera)
+router.get ('/:complexId/notificaciones-push', requireComplexAccess, requirePermission('configuracion'), async (req, res) => {
+  try { const pt = require('../services/notifications/pushTurnos'); res.json({ ...(await pt.configDe(req.params.complexId)), anticipaciones: pt.ANTICIPACIONES, push_disponible: require('../services/notification.service').isConfigured() }); }
+  catch (e) { res.status(500).json({ message: e.message }); }
+});
+router.put ('/:complexId/notificaciones-push', requireComplexAccess, requirePermission('configuracion'), async (req, res) => {
+  try { res.json(await require('../services/notifications/pushTurnos').setConfig(req.params.complexId, req.body || {})); }
+  catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+});
 router.get ('/:complexId/chatbot',          requireComplexAccess, requireRole('general_admin', 'complex_admin'), integrationsCtrl.getChatbot);
 router.put ('/:complexId/chatbot',          requireComplexAccess, requireRole('general_admin', 'complex_admin'), integrationsCtrl.updateChatbot);
 router.get   ('/:complexId/chatbot/baileys', requireComplexAccess, requireRole('general_admin', 'complex_admin'), integrationsCtrl.baileysEstado);

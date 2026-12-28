@@ -12,6 +12,10 @@ const BookingConsumo = sequelize.define('BookingConsumo', {
   precio_unitario: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
   subtotal:        { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
   usuario_id:      { type: DataTypes.INTEGER },
+  // compartido = se divide entre todos los jugadores del turno; individual = solo de jugador_id
+  modo:            { type: DataTypes.ENUM('compartido', 'individual'), allowNull: false, defaultValue: 'compartido' },
+  jugador_id:      { type: DataTypes.INTEGER },
+  cantina_venta_id:{ type: DataTypes.INTEGER },   // venta de cantina generada al completar el cobro
 }, { tableName: 'booking_consumos' });
 
 module.exports = BookingConsumo;

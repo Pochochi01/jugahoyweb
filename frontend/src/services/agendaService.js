@@ -13,6 +13,14 @@ export const agendaService = {
   agregarConsumos: (complexId, bid, items)       => api.post(`/agenda/${complexId}/turno/${bid}/consumos`, { items }),
   quitarConsumo:   (complexId, bid, consumoId)   => api.delete(`/agenda/${complexId}/turno/${bid}/consumos/${consumoId}`),
   cobrarTurno:     (complexId, bid, data)        => api.post(`/agenda/${complexId}/turno/${bid}/cobrar`, data),
+  asignarConsumo:  (complexId, bid, consumoId, data) => api.patch(`/agenda/${complexId}/turno/${bid}/consumos/${consumoId}`, data),
+  // Cobro por partes / por jugador
+  getCobro:        (complexId, bid)              => api.get(`/agenda/${complexId}/turno/${bid}/cobro`),
+  agregarJugadores:(complexId, bid, jugadores)   => api.post(`/agenda/${complexId}/turno/${bid}/jugadores`, { jugadores }),
+  quitarJugador:   (complexId, bid, jugadorId)   => api.delete(`/agenda/${complexId}/turno/${bid}/jugadores/${jugadorId}`),
+  registrarPago:   (complexId, bid, data)        => api.post(`/agenda/${complexId}/turno/${bid}/pagos`, data),
+  anularPago:      (complexId, bid, pagoId, motivo) => api.post(`/agenda/${complexId}/turno/${bid}/pagos/${pagoId}/anular`, { motivo }),
+  generarQR:       (complexId, bid, jugadorId)   => api.post(`/agenda/${complexId}/turno/${bid}/qr`, { jugador_id: jugadorId || null }),
   getPendientes: (complexId)                     => api.get(`/agenda/${complexId}/pendientes`),
   reservar:      (complexId, data)               => api.post(`/agenda/${complexId}/reservar`, data),
   // Modalidades de pago del turno (seña/total solo si el complejo tiene MercadoPago conectado)

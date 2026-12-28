@@ -87,6 +87,21 @@ registrarHandler('reserva', {
   },
 });
 
+/**
+ * Cobro de turno por partes (QR por jugador desde "Cobrar turno"): el pago aprobado se registra en el
+ * libro del turno (booking_pagos), que también hace el ingreso a caja y actualiza el saldo/estado.
+ */
+registrarHandler('reserva_cobro', {
+  categoriaCaja: 'turno',
+  async onAprobado(orden, pago, { transaction }) {
+    if (orden.referencia_tipo !== 'booking' || !orden.referencia_id) return ingresoCaja(orden, Number(pago.monto), { transaction, metodo: 'mercadopago', categoria: 'turno' });
+    await require('../cobros/cobroTurno').registrarPagoProveedor(orden, pago, transaction);
+  },
+  async onReembolsado(orden, ctx) {
+    await require('../cobros/cobroTurno').revertirPagoProveedor(orden, ctx);
+  },
+});
+
 /** Cuota de escuela: usa el registro de pago existente (marca la cuota pagada + ingreso en caja). */
 registrarHandler('escuela', {
   categoriaCaja: 'escuela',

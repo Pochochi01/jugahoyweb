@@ -2,7 +2,8 @@ const router = require('express').Router();
 const ctrl = require('../controllers/agendaController');
 const { authenticate } = require('../middlewares/auth');
 const { requireCanchas } = require('../middlewares/canchas');
-const { requireComplexAccess, requirePermission, requireRole } = require('../middlewares/roles');
+const { requireComplexAccess, requirePermission, requireAnyPermission, requireRole } = require('../middlewares/roles');
+const cobro = require('../controllers/cobroTurnoController');
 
 router.use(authenticate);
 // Módulo deportivo: no disponible en complejos sin canchas (modo Almacén)
@@ -33,6 +34,14 @@ router.get   ('/:complexId/turno/:bookingId',                requireComplexAcces
 router.post  ('/:complexId/turno/:bookingId/consumos',       requireComplexAccess, requirePermission('agenda'), ctrl.agregarConsumos);
 router.delete('/:complexId/turno/:bookingId/consumos/:consumoId', requireComplexAccess, requirePermission('agenda'), ctrl.quitarConsumo);
 router.post  ('/:complexId/turno/:bookingId/cobrar',         requireComplexAccess, requirePermission('agenda'), ctrl.cobrarTurno);
+router.patch ('/:complexId/turno/:bookingId/consumos/:consumoId', requireComplexAccess, requirePermission('agenda'), ctrl.asignarConsumo);
+// Cobro por partes / por jugador (libro de pagos del turno). Anular un pago exige permiso de caja.
+router.get   ('/:complexId/turno/:bookingId/cobro',          requireComplexAccess, requirePermission('agenda'), cobro.estado);
+router.post  ('/:complexId/turno/:bookingId/jugadores',      requireComplexAccess, requirePermission('agenda'), cobro.agregarJugadores);
+router.delete('/:complexId/turno/:bookingId/jugadores/:jugadorId', requireComplexAccess, requirePermission('agenda'), cobro.quitarJugador);
+router.post  ('/:complexId/turno/:bookingId/pagos',          requireComplexAccess, requirePermission('agenda'), cobro.registrarPago);
+router.post  ('/:complexId/turno/:bookingId/pagos/:pagoId/anular', requireComplexAccess, requireAnyPermission('caja'), cobro.anularPago);
+router.post  ('/:complexId/turno/:bookingId/qr',             requireComplexAccess, requirePermission('agenda'), cobro.generarQR);
 
 // Lista de incumplidos + habilitación manual (SOLO administradores).
 router.get('/:complexId/incumplidos', requireComplexAccess, requireRole('general_admin', 'complex_admin'), ctrl.getIncumplidos);

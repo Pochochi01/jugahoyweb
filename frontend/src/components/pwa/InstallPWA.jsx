@@ -5,7 +5,10 @@
  * - Chrome / Edge / Samsung Internet (Android y escritorio): botón "Instalar App" con el
  *   prompt nativo (beforeinstallprompt).
  * - iPhone / iPad Safari: instrucciones "Compartir → Agregar a pantalla de inicio".
- * - Tras 3 rechazos ("Ahora no" o cancelar el prompt nativo) no vuelve a invitar.
+ * - Navegadores sin instalación automática (Firefox Android, Chrome/Firefox en iOS, Safari en Mac):
+ *   instrucciones específicas. Sin soporte real (p. ej. Firefox de escritorio) no se invita.
+ * - "Ahora no" → no vuelve a invitar por 14 días; tras 3 rechazos no vuelve a invitar.
+ *   El botón (variante="boton", en Notificaciones) queda siempre disponible para instalar después.
  *
  * Uso: <InstallPWA />  (banner)  ·  <InstallPWA variante="boton" />  (solo el botón)
  */
@@ -15,6 +18,8 @@ import { Download, X, Share, PlusSquare, CheckCircle2, Smartphone } from 'lucide
 const K_INSTALADA = 'pwa_installed';
 const K_RECHAZOS = 'pwa_install_dismissals';
 const MAX_RECHAZOS = 3;
+const K_ULTIMO = 'pwa_install_dismissed_at';
+const ESPERA_MS = 14 * 24 * 3600 * 1000;
 
 const ls = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -61,7 +66,8 @@ export function usePWAInstall() {
   const instalada = instaladaAhora || estaInstalada();
   // Si el usuario la desinstaló, el navegador vuelve a ofrecer el prompt: se limpia la marca
   useEffect(() => { if (promptDiferido && ls.get(K_INSTALADA) === 'true' && !instaladaAhora) localStorage.removeItem(K_INSTALADA); });
-  const rechazar = () => { const n = rechazos + 1; ls.set(K_RECHAZOS, String(n)); setRechazos(n); };
+  const rechazar = () => { const n = rechazos + 1; ls.set(K_RECHAZOS, String(n)); ls.set(K_ULTIMO, String(Date.now())); setRechazos(n); };
+  const enEspera = Date.now() - (Number(ls.get(K_ULTIMO)) || 0) < ESPERA_MS;
   const instalar = async () => {
     if (!promptDiferido) return null;
     const e = promptDiferido;
@@ -72,11 +78,18 @@ export function usePWAInstall() {
     return outcome;
   };
   const iosSafari = Boolean(plataforma.ios) && plataforma.navegador === 'safari';
+  // Instalación manual (sin prompt nativo) según navegador/sistema. null = no hay forma real de instalar.
+  const esMac = /Macintosh/.test(navigator.userAgent) && !plataforma.ios;
+  const manual = promptDiferido || iosSafari ? null
+    : plataforma.ios ? 'ios-otro'
+      : plataforma.android && plataforma.navegador === 'firefox' ? 'android-firefox'
+        : esMac && plataforma.navegador === 'safari' ? 'mac-safari'
+          : null;
   return {
-    instalada, plataforma, instalar, rechazar, rechazos,
+    instalada, plataforma, instalar, rechazar, rechazos, manual,
     puedeNativo: Boolean(promptDiferido),
     iosSafari,
-    agotado: rechazos >= MAX_RECHAZOS,
+    agotado: rechazos >= MAX_RECHAZOS || enEspera,
     recienInstalada: instaladaAhora,
   };
 }
@@ -98,10 +111,21 @@ export default function InstallPWA({ variante = 'banner', className = '' }) {
     return <div className={`${variante === 'banner' ? 'card' : ''} ${className}`}><Exito /></div>;
   }
   if (pwa.instalada) return null;
-  const disponible = pwa.puedeNativo || pwa.iosSafari;
-  if (!disponible) return null;
+  const disponible = pwa.puedeNativo || pwa.iosSafari || pwa.manual;
+  if (!disponible) {
+    // Botón permanente: explica por qué no se puede instalar en este navegador
+    return variante === 'boton'
+      ? <p className={`text-xs text-muted-foreground ${className}`}>Para instalar JugaHoy abrí el sitio en Chrome, Edge o Samsung Internet (Android / computadora) o en Safari (iPhone / iPad).</p>
+      : null;
+  }
+  const instruccionesManual = {
+    'ios-otro': <p className="text-sm mt-2">En iPhone/iPad la app se instala desde <strong>Safari</strong>: abrí esta página en Safari y elegí <Share className="w-4 h-4 inline text-primary" aria-label="Compartir" /> <strong>Compartir → Agregar a pantalla de inicio</strong>.</p>,
+    'android-firefox': <p className="text-sm mt-2">Tocá el menú <strong>⋮</strong> de Firefox y elegí <strong>Instalar</strong> (o <strong>Agregar a pantalla de inicio</strong>).</p>,
+    'mac-safari': <p className="text-sm mt-2">En Safari elegí <strong>Archivo → Agregar al Dock</strong> (macOS Sonoma o superior).</p>,
+  }[pwa.manual];
 
   const accion = () => (pwa.puedeNativo ? pwa.instalar() : setVerIOS(v => !v));
+  const pasos = pwa.manual ? instruccionesManual : null;
   const instruccionesIOS = (
     <ol className="text-sm space-y-1.5 mt-2">
       <li className="flex items-center gap-2">1. Presioná <Share className="w-4 h-4 text-primary" aria-label="Compartir" /> <strong>Compartir</strong> {pwa.plataforma.ios === 'ipad' ? '(arriba a la derecha)' : '(abajo, en la barra de Safari)'}</li>
@@ -114,8 +138,8 @@ export default function InstallPWA({ variante = 'banner', className = '' }) {
   if (variante === 'boton') {
     return (
       <div className={className}>
-        <button type="button" className="btn-outline w-full text-sm" onClick={accion}><Download className="w-4 h-4" /> Instalar App</button>
-        {verIOS && <div className="mt-2 rounded-lg bg-muted/50 px-3 py-2">{instruccionesIOS}</div>}
+        <button type="button" className="btn-outline w-full text-sm" onClick={accion}><Download className="w-4 h-4" /> Instalar aplicación</button>
+        {verIOS && <div className="mt-2 rounded-lg bg-muted/50 px-3 py-2">{pasos || instruccionesIOS}</div>}
       </div>
     );
   }
@@ -130,20 +154,17 @@ export default function InstallPWA({ variante = 'banner', className = '' }) {
       <div className="flex gap-3 pr-5">
         <img src="/icons/icon-192.png" alt="" className="w-11 h-11 rounded-xl shrink-0" />
         <div className="min-w-0">
-          <div className="font-semibold">Instalá JugaHoy</div>
-          <p className="text-sm text-muted-foreground">
-            {pwa.iosSafari
-              ? 'Agregala a tu pantalla de inicio para entrar con un toque y recibir avisos de tus partidos.'
-              : `Acceso directo desde ${pwa.plataforma.escritorio ? 'tu escritorio' : 'el inicio de tu celular'} y notificaciones de tus partidos.`}
-          </p>
+          <div className="font-semibold">Instalá JugaHoy en tu dispositivo</div>
+          <p className="text-sm text-muted-foreground">Accedé rápidamente a tus reservas, recordatorios y notificaciones.</p>
         </div>
       </div>
       {pwa.iosSafari && instruccionesIOS}
+      {pasos}
       <div className="flex justify-end gap-2 mt-3">
         <button type="button" className="btn-ghost text-sm" onClick={ahoraNo}>Ahora no</button>
-        {pwa.iosSafari
-          ? <button type="button" className="btn-primary text-sm" onClick={() => setCerrado(true)}><Smartphone className="w-4 h-4" /> Entendido</button>
-          : <button type="button" className="btn-primary text-sm" onClick={accion}><Download className="w-4 h-4" /> Instalar App</button>}
+        {pwa.iosSafari || pwa.manual
+          ? <button type="button" className="btn-primary text-sm" onClick={ahoraNo}><Smartphone className="w-4 h-4" /> Entendido</button>
+          : <button type="button" className="btn-primary text-sm" onClick={accion}><Download className="w-4 h-4" /> Instalar aplicación</button>}
       </div>
     </div>
   );

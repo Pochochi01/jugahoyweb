@@ -177,6 +177,8 @@ async function cancelar(bookingId, origen = 'sin_respuesta') {
     await t.commit();
   } catch (err) { await t.rollback(); throw err; }
 
+  // Push al jugador (best-effort, ya confirmada la cancelación)
+  require('./notifications/pushTurnos').notificarCancelacion(b).catch(() => {});
   // Lista de espera (best-effort)
   const waitlist = require('./waitlistService');
   for (const s of b.timeSlots) {

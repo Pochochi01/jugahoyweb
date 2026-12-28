@@ -69,7 +69,9 @@
     "test:torneos:llave-edicion": "node tests/torneos-llave-edicion.e2e.js",
     "test:chatbot:horarios": "node tests/chatbot-duracion-intervalo.e2e.js",
     "test:baileys:reconexion": "node tests/baileys-reconexion.test.js",
-    "test:agenda:intervalo": "node tests/agenda-intervalo.e2e.js"
+    "test:agenda:intervalo": "node tests/agenda-intervalo.e2e.js",
+    "test:cobro:turno": "node tests/cobro-turno.e2e.js",
+    "test:push:turnos": "node tests/push-turnos.e2e.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.24",

@@ -65,6 +65,8 @@ async function start() {
     try { require('./src/jobs/tournamentNotifications').iniciar(); }
     catch (err) { console.error('✗ Notificaciones push de torneos:', err.message); }
     // Confirmación de asistencia por WhatsApp (hora configurable por complejo)
+    try { require('./src/services/notifications/pushTurnos').iniciar(60); }
+    catch (err) { console.error('✗ No se pudo iniciar el push de turnos:', err.message); }
     try { require('./src/services/recordatorioService').iniciar(60); }
     catch (err) { console.error('✗ Confirmación de asistencia:', err.message); }
     // Baileys (WhatsApp Web): deshabilitado salvo WHATSAPP_BAILEYS=1 (config/whatsappModo.js).

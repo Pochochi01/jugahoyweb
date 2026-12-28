@@ -306,12 +306,16 @@ const playerPortal = require('./playerPortal');
 const bracketsModelos = require('./brackets');
 const payModelos = require('./pay');
 const chatWebModelos = require('./chatWeb');
+const cobrosModelos = require('./cobros');
+cobrosModelos.modelos.BookingJugador.belongsTo(Booking, { foreignKey: 'booking_id', as: 'booking' });
+Booking.hasMany(cobrosModelos.modelos.BookingPago, { foreignKey: 'booking_id', as: 'pagos' });
 
 module.exports = {
   ...playerPortal.modelos,
   ...bracketsModelos.modelos,
   ...payModelos.modelos,
   ...chatWebModelos.modelos,
+  ...cobrosModelos.modelos,
   ...gym.modelos,
   ...torneoLigas.modelos,
   sequelize,

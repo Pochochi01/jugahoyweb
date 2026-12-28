@@ -26,6 +26,8 @@ const User = sequelize.define('User', {
   // complejo al loguearse, sin selección manual. FK → complexes (SET NULL al borrar).
   default_complex_id: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
   activo: { type: DataTypes.BOOLEAN, defaultValue: true },
+  // Preferencias de notificación { push, recordatorios, cancelaciones, lista_espera } (null = todo activo)
+  notif_prefs: { type: DataTypes.JSON, allowNull: true, defaultValue: null },
 }, { tableName: 'users' });
 
 module.exports = User;

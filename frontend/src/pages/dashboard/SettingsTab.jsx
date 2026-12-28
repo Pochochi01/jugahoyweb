@@ -4,6 +4,7 @@ import MercadoPagoConexion from '../../components/MercadoPagoConexion';
 import ChatbotConfig from '../../components/ChatbotConfig';
 import WhatsappModulos from '../../components/WhatsappModulos';
 import ConfirmacionAsistencia from '../../components/ConfirmacionAsistencia';
+import NotificacionesPushConfig from '../../components/notificaciones/NotificacionesPushConfig';
 import { useAuth } from '../../context/AuthContext';
 import {
   Save, Plus, X, Wind, Home, Pencil, Trash2, Check,
@@ -1077,6 +1078,7 @@ export default function SettingsTab({ complexId, onUpdate, onFieldsChange, resul
       {isComplexAdmin && <ChatbotConfig complexId={complexId} />}
       {isComplexAdmin && <WhatsappModulos complexId={complexId} />}
       {isComplexAdmin && <ConfirmacionAsistencia complexId={complexId} modo="config" />}
+      <NotificacionesPushConfig complexId={complexId} />
 
       {/* WhatsApp — SOLO el administrador general */}
       {isGeneralAdmin && (

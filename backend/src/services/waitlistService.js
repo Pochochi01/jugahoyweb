@@ -102,6 +102,14 @@ async function notificarLiberado(complexId, { field_id, fecha, hora, deporte }) 
     });
     if (!inscriptos.length) return 0;
 
+    // No avisar disponibilidad inexistente: el turno tiene que seguir libre ahora.
+    const disp = require('./disponibilidad');
+    const fieldFull = await Field.findByPk(field_id);
+    if (fieldFull) {
+      const ocup = await disp.intervalosOcupados(fieldFull, fecha);
+      if (!disp.turnoLibre(fieldFull, ocup, hora, 60).ok) return 0;
+    }
+
     const field = await Field.findByPk(field_id, { attributes: ['nombre', 'identificador', 'deporte'] });
     const canchaLbl = field ? field.nombre : 'una cancha';
     const deporteLbl = labelDeporte(deporte || field?.deporte);
@@ -148,12 +156,11 @@ async function notificarLiberado(complexId, { field_id, fecha, hora, deporte }) 
           titulo: '¡Se liberó un turno! 🔔',
           mensaje: `Quedó disponible ${canchaLbl} (${deporteLbl}) el ${fecha} de ${hora} a ${horaFin} hs. Reservalo antes de que lo tomen.`,
         }).catch(err => console.error('[waitlist] notif in-app:', err.message));
-        notifService.sendToUserAsync(userId, {
-          tipo: 'lista_espera', titulo: '¡Se liberó un turno! 🔔',
-          body: `${canchaLbl} · ${deporteLbl} · ${fecha} ${hora}-${horaFin} hs`,
-          url: '/reservar', data: { complex_id: complexId, field_id, fecha, hora },
-          actions: [{ action: 'reservar', title: 'Reservar' }],
-        });
+        // Push por la cola persistente: respeta la config del complejo y del usuario, no duplica
+        // y se revalida la disponibilidad justo antes de enviar.
+        await require('./notifications/pushTurnos').notificarListaEspera(
+          { id: w.id, userId, complex_id: complexId, field_id: w.field_id, duracion: w.duracion, deporte: w.deporte || deporte },
+          { field_id, fecha, hora, canchaLbl, deporteLbl, horaFin });
       }
 
       // 3) Email (best-effort, si dejó email).

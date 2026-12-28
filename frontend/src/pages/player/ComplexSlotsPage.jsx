@@ -45,7 +45,8 @@ export default function ComplexSlotsPage() {
   })();
   const inviteFieldName = inviteContext?.fieldId === inviteFieldId ? inviteContext.fieldName : null;
   const [complex,  setComplex]  = useState(null);
-  const [date,     setDate]     = useState(today());
+  // ?fecha=YYYY-MM-DD (p. ej. desde el aviso push de lista de espera): abre directo ese día si no es pasado
+  const [date,     setDate]     = useState(() => { const f = searchParams.get('fecha'); return /^\d{4}-\d{2}-\d{2}$/.test(f || '') && f >= today() ? f : today(); });
   const [slots,    setSlots]    = useState([]);   // agrupado por horario
   const [canchas,  setCanchas]  = useState([]);   // agrupado por cancha
   const [loading,  setLoading]  = useState(true);
