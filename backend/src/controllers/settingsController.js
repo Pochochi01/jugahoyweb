@@ -149,6 +149,17 @@ async function getFields(req, res) {
   }
 }
 
+/** Duraciones de turno de la cancha: 60, 90 y/o 120 minutos (valores viejos en horas se convierten). */
+function resolverDuraciones(body) {
+  if (body.duraciones_permitidas === undefined) return;
+  const disp = require('../services/disponibilidad');
+  const lista = disp.normalizarDuraciones(body.duraciones_permitidas);
+  if (!Array.isArray(body.duraciones_permitidas) || !body.duraciones_permitidas.length) throw Object.assign(new Error('Seleccioná al menos una duración de turno.'), { status: 400 });
+  if (lista.some(d => !disp.DURACIONES.includes(d))) throw Object.assign(new Error('Las duraciones de turno pueden ser 60, 90 o 120 minutos.'), { status: 400 });
+  body.duraciones_permitidas = lista;
+  if (body.duracion_turno !== undefined) body.duracion_turno = Math.min(...lista);
+}
+
 async function createField(req, res) {
   try {
     const complex_id = req.params.complexId;
@@ -156,6 +167,7 @@ async function createField(req, res) {
 
     // Superficie válida según deporte (basket/squash → null)
     body.superficie = resolveSuperficie(body.deporte, body.superficie);
+    resolverDuraciones(body);
 
     // WhatsApp propio de la cancha (opcional; validado)
     const wa = resolveWhatsapp(body.whatsapp_contacto);
@@ -209,6 +221,7 @@ async function updateField(req, res) {
     // Validar superficie según el deporte (el actual o el que venga en el body)
     const deporte = body.deporte || field.deporte;
     body.superficie = resolveSuperficie(deporte, body.superficie ?? field.superficie);
+    resolverDuraciones(body);
     // WhatsApp propio de la cancha (opcional; validado). Vacío → null.
     const wa = resolveWhatsapp(body.whatsapp_contacto);
     if (wa !== undefined) body.whatsapp_contacto = wa;

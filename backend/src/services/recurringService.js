@@ -39,8 +39,9 @@ async function materializar(tpl) {
   for (const fecha of ocurrencias(tpl.dia_semana, desde, hasta)) {
     const yaHay = await Booking.findOne({ where: { recurring_id: tpl.id, fecha } });
     if (yaHay) continue;
-    const ocupado = await TimeSlot.findOne({ where: { field_id: tpl.field_id, fecha, hora: { [Op.in]: horas }, estado: 'ocupado' } });
-    if (ocupado) continue;   // no pisar otra reserva existente
+    // No pisar otra ocupación (por rango real: también turnos que empiezan a la media hora)
+    const field = await require('../models').Field.findByPk(tpl.field_id, { attributes: ['id', 'hora_apertura', 'hora_cierre'] });
+    if (!field || await require('./disponibilidad').conflictoReserva(field, fecha, tpl.hora_inicio, dur)) continue;
 
     const booking = await Booking.create({
       field_id: tpl.field_id, fecha, hora_inicio: tpl.hora_inicio, hora_fin: tpl.hora_fin, duracion: dur,

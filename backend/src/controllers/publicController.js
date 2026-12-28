@@ -242,19 +242,16 @@ async function playerReserve(req, res) {
       return res.status(403).json({ message: acceso.mensaje, blocked_inasistencias: true, solo_pago_online: true, whatsapp: contacto, code: 'PAGO_ONLINE_REQUERIDO' });
     }
 
-    const slotsNecesarios = Math.ceil(duracion / 60);
-    const horasAReservar  = [];
-    for (let i = 0; i < slotsNecesarios; i++) horasAReservar.push(addMinutes(hora, i * 60));
+    const disp = require('../services/disponibilidad');
+    const horasAReservar  = disp.celdas(hora, Number(duracion));
     const horaFin = addMinutes(hora, duracion);
 
-    // Verificar disponibilidad con lock
-    const ocupados = await TimeSlot.findAll({
-      where: { field_id, fecha, hora: { [Op.in]: horasAReservar }, estado: 'ocupado' },
-      transaction: t, lock: true,
-    });
-    if (ocupados.length > 0) {
+    // Disponibilidad por RANGO completo (services/disponibilidad), con la cancha bloqueada
+    await Field.findByPk(field_id, { transaction: t, lock: t.LOCK.UPDATE });
+    const conflicto = await disp.conflictoReserva(field, fecha, hora, Number(duracion), { transaction: t });
+    if (conflicto) {
       await t.rollback();
-      const h = ocupados.map(s => s.hora).join(', ');
+      const h = conflicto.horas.join(', ');
       return res.status(409).json({ message: `El horario ${h} ya está ocupado. Elegí otra franja.` });
     }
 

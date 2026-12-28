@@ -59,11 +59,14 @@ function nextFieldId(fields = []) {
   }
   return `C${max + 1}`;
 }
-// Turnos de hora completa: 1 h y 2 h (sin 30 min ni 1½ h).
+// Duraciones de turno que puede habilitar cada cancha (el chatbot ofrece solo las habilitadas).
 const DURACIONES = [
-  { value: 60,  label: '1 hora',   short: '1 h' },
-  { value: 120, label: '2 horas',  short: '2 h' },
+  { value: 60,  label: '60 minutos',  short: '60 min' },
+  { value: 90,  label: '90 minutos',  short: '90 min' },
+  { value: 120, label: '120 minutos', short: '120 min' },
 ];
+// Compatibilidad: duraciones viejas guardadas en horas (1, 1.5, 2) → minutos
+const normDuraciones = (l) => [...new Set((Array.isArray(l) ? l : []).map(Number).filter(n => n > 0).map(n => (n <= 4 ? Math.round(n * 60) : n)))].sort((a, b) => a - b);
 
 const CANCHA_INICIAL = {
   nombre: '', deporte: 'futbol', superficie: 'cemento', dimensiones: '', techada: false,
@@ -212,7 +215,7 @@ function WaProviderCard({ complexId }) {
 
   // Mientras se espera el escaneo del QR, refrescar el estado
   useEffect(() => {
-    if (!['qr', 'conectando'].includes(baileys?.estado)) return;
+    if (!['inicializando', 'esperando_qr', 'conectando', 'reconectando'].includes(baileys?.estado)) return;
     const t = setInterval(cargarBaileys, 3000);
     return () => clearInterval(t);
   }, [baileys?.estado]);
@@ -626,7 +629,7 @@ function FieldRow({ field, complexId, onUpdated, onDeleted }) {
   const durLabel = (field.duraciones_permitidas?.length
     ? field.duraciones_permitidas
     : [field.duracion_turno || 60]
-  ).map(d => DURACIONES.find(x => x.value === d)?.short || `${d}m`).join(' · ');
+  ).map(Number).map(d => (d <= 4 ? d * 60 : d)).map(d => DURACIONES.find(x => x.value === d)?.short || `${d} min`).join(' · ');
 
   return (
     <div className={`border-b border-border last:border-0 ${!field.activa ? 'opacity-60' : ''}`}>
@@ -734,7 +737,7 @@ function FieldRow({ field, complexId, onUpdated, onDeleted }) {
               precio_base:           field.precio_base || '',
               hora_apertura:         field.hora_apertura || '08:00',
               hora_cierre:           field.hora_cierre   || '02:00',
-              duraciones_permitidas: field.duraciones_permitidas?.length ? field.duraciones_permitidas : [field.duracion_turno || 60],
+              duraciones_permitidas: field.duraciones_permitidas?.length ? normDuraciones(field.duraciones_permitidas) : [field.duracion_turno || 60],
               precios_por_duracion:  field.precios_por_duracion || {},
               sena_monto:            field.sena_monto ?? '',
             }}

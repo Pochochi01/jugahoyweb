@@ -182,6 +182,21 @@ async function getSlotsForField(req, res) {
 
     const slotMap = {};
     existingSlots.forEach(s => { slotMap[s.hora] = s; });
+    // Turnos que no empiezan en punto (chatbot con horarios cada 30', p. ej. 09:30–11:00): la grilla de la
+    // agenda es por hora → se muestran en cada hora que tocan (sin cambiar la grilla ni los datos)
+    const disp = require('../services/disponibilidad');
+    const ap = disp.horaApertura(field);
+    for (const s of existingSlots) {
+      if (allHoras.includes(s.hora)) continue;
+      const b = s.booking;
+      const ini = disp.logico(b?.hora_inicio || s.hora, ap);
+      let fin = b?.hora_fin ? disp.logico(b.hora_fin, ap) : ini + 60;
+      if (fin <= ini) fin += 1440;
+      for (const h of allHoras) {
+        const hm = disp.logico(h, ap);
+        if (hm < fin && ini < hm + 60 && !slotMap[h]) slotMap[h] = s;
+      }
+    }
     const escuelaDe = await escuelasPorTurnoFijo(existingSlots.map(s => s.booking?.recurring_id));
 
     const slots = allHoras.map(hora => {
@@ -201,7 +216,7 @@ async function getSlotsForField(req, res) {
         booking_id:       booking?.id ?? null,
         booking,
         // primer slot de una reserva: es donde se muestra el botón de cancelar
-        isFirstOfBooking: booking ? booking.hora_inicio === hora : false,
+        isFirstOfBooking: booking ? (booking.hora_inicio === hora || (!allHoras.includes(booking.hora_inicio) && String(booking.hora_inicio).slice(0, 2) === hora.slice(0, 2))) : false,
         // hora de fin real de la reserva (puede abarcar varios slots)
         hora_fin_reserva: booking?.hora_fin ?? bloqueo?.hora_fin ?? null,
         // Clase de profesor / partido de torneo que ocupa el turno (sin booking)
@@ -241,28 +256,19 @@ async function reserveSlot(req, res) {
       return res.status(400).json({ message: 'Faltan datos requeridos (field_id, fecha, hora, nombre_cliente)' });
     }
 
-    const slotsNecesarios = Math.ceil(duracion / 60);
-    const horasAReservar  = [];
-    for (let i = 0; i < slotsNecesarios; i++) {
-      horasAReservar.push(addMinutes(hora, i * 60));
-    }
+    const disp = require('../services/disponibilidad');
+    const horasAReservar  = disp.celdas(hora, Number(duracion));
     const horaFin = addMinutes(hora, duracion);
 
-    // Verificar que TODOS los slots necesarios estén libres (con lock para evitar race conditions)
-    const ocupados = await TimeSlot.findAll({
-      where: {
-        field_id,
-        fecha,
-        hora: { [Op.in]: horasAReservar },
-        estado: 'ocupado',
-      },
-      transaction: t,
-      lock: true,
-    });
+    // Disponibilidad por RANGO completo (services/disponibilidad): ningún turno superpuesto, aunque empiece
+    // a otra hora (p. ej. 09:30–11:00 contra una reserva de las 10:00). Cancha bloqueada → sin carreras.
+    const fieldLock = await Field.findOne({ where: { id: field_id, complex_id: complexId }, transaction: t, lock: t.LOCK.UPDATE });
+    if (!fieldLock) { await t.rollback(); return res.status(404).json({ message: 'Cancha no encontrada' }); }
+    const conflicto = await disp.conflictoReserva(fieldLock, fecha, hora, Number(duracion), { transaction: t });
 
-    if (ocupados.length > 0) {
+    if (conflicto) {
       await t.rollback();
-      const horasOcupadas = ocupados.map(s => s.hora).join(', ');
+      const horasOcupadas = conflicto.horas.join(', ');
       return res.status(409).json({
         message: `Los horarios ${horasOcupadas} ya están ocupados. Elegí otra duración o franja.`,
       });

@@ -8,10 +8,11 @@ const METODOS = [
   { value: 'tarjeta',       label: 'Tarjeta',        icon: '💳' },
 ];
 
-// Turnos de hora completa: 1 h y 2 h (sin 30 min ni 1½ h).
+// Duraciones de turno (la cancha habilita las suyas). 90' ocupa dos turnos de la grilla horaria y termina a la media hora.
 const TODAS_DURACIONES = [
-  { value: 60,  label: '1 hora',       labelCorto: '1 h' },
-  { value: 120, label: '2 horas',      labelCorto: '2 h' },
+  { value: 60,  label: '60 minutos',  labelCorto: '60 min' },
+  { value: 90,  label: '90 minutos',  labelCorto: '90 min' },
+  { value: 120, label: '120 minutos', labelCorto: '120 min' },
 ];
 
 function addMinutes(hora, min) {
@@ -30,7 +31,7 @@ function addMinutes(hora, min) {
 export default function BookingModal({ slot, field, allSlots, onConfirm, onClose, playerMode = false, cargarOpcionesPago, playerData = {}, soloPagoOnline = false }) {
   // Duraciones que permite la cancha (default: todas)
   const fieldDuraciones = field?.duraciones_permitidas?.length
-    ? field.duraciones_permitidas
+    ? field.duraciones_permitidas.map(Number).map(d => (d <= 4 ? d * 60 : d))   // compatibilidad: valores viejos en horas
     : [60, 120];
 
   // Calcular qué duraciones son realmente disponibles desde este slot
@@ -38,7 +39,7 @@ export default function BookingModal({ slot, field, allSlots, onConfirm, onClose
     const startIdx = allSlots.findIndex(s => s.hora === slot.hora);
     return TODAS_DURACIONES.filter(d => {
       if (!fieldDuraciones.includes(d.value)) return false;
-      const slotsNecesarios = d.value / 60;   // slots de 60 min (hora completa)
+      const slotsNecesarios = Math.ceil(d.value / 60);   // turnos de la grilla horaria que toca (90' → 2)
       for (let i = 0; i < slotsNecesarios; i++) {
         const s = allSlots[startIdx + i];
         if (!s || s.estado !== 'libre' || s.past) return false;

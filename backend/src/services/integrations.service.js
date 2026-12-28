@@ -194,7 +194,7 @@ async function upsertIntegration(clubId, data = {}) {
   const permitidos = [
     'meta_phone_number_id', 'meta_access_token', 'meta_webhook_verify_token', 'meta_app_secret',
     'fecha_expiracion_token', 'activo',
-    'wa_provider',
+    'wa_provider', 'chatbot_intervalo',
   ];
   const patch = {};
   for (const k of permitidos) if (data[k] !== undefined) patch[k] = data[k];

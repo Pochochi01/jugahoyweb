@@ -54,6 +54,7 @@ const { evaluarCancelacion, avisoAlReservar, yaComenzo, MSG_YA_COMENZO } = requi
 const { accesoReserva } = require('../utils/inasistencias');
 const waitlist     = require('../services/waitlistService');
 const waWindow     = require('../services/whatsappWindowService');
+const disp         = require('../services/disponibilidad');
 
 // ─────────────────────────────────────────────────────────────
 //  Helpers de fecha/hora
@@ -148,13 +149,24 @@ function parseSlotId(raw) {
   };
 }
 
-// Duraciones ofrecidas y sus etiquetas.
-// Solo turnos de hora completa: 1 h y 2 h (sin 30 min, sin 1½ h).
-const DURACIONES = [
-  { min: 60,  label: '1 hora' },
-  { min: 120, label: '2 horas' },
-];
-const duracionLabel = (min) => (DURACIONES.find(d => d.min === min)?.label || `${min} min`);
+// Duraciones ofrecidas: 60, 90 y 120 minutos. Cada cancha habilita las suyas (duraciones_permitidas)
+// y el chatbot muestra solo las que habilita alguna cancha activa (del deporte elegido).
+const DURACIONES = disp.DURACIONES.map(min => ({ min, label: `${min} minutos` }));
+const duracionLabel = (min) => `${min} minutos`;
+const duracionesDe = (field) => disp.normalizarDuraciones(field.duraciones_permitidas);
+
+/** Intervalo de horarios del chatbot del complejo (Configuración de Chatbot): 60 (default) o 30 minutos. */
+async function intervaloDe(complexId) {
+  const row = await ClubIntegration.findOne({ where: { club_id: complexId }, attributes: ['chatbot_intervalo'] }).catch(() => null);
+  return disp.intervaloValido(row?.chatbot_intervalo);
+}
+
+/** Duraciones que ofrece el chatbot: las habilitadas en al menos una cancha activa (del deporte, si se eligió). */
+async function duracionesOfrecidas(complexId, deporte = null) {
+  const fields = await Field.findAll({ where: { complex_id: complexId, activa: true }, attributes: ['deporte', 'duraciones_permitidas'] });
+  const set = new Set(fields.filter(f => !deporte || (f.deporte || 'otro') === deporte).flatMap(duracionesDe));
+  return [...set].sort((a, b) => a - b);
+}
 
 // Estado en memoria: número → { slotRaw, name } mientras se pide el nombre.
 // (PM2 fork = 1 instancia; si se reinicia mid-flujo, el usuario reintenta.)
@@ -357,35 +369,21 @@ async function getAvailableByHour(fecha, complexId, duracion = 60, deporte = nul
     where: { complex_id: complexId, activa: true },
     order: [['nombre', 'ASC']],
   });
-
-  const slotsNecesarios = Math.max(1, Math.ceil(duracion / 60));
+  const paso = await intervaloDe(complexId);
   const byHour = {};
 
   for (const field of fields) {
     // Filtro por deporte (si se indicó)
     if (deporte && (field.deporte || 'otro') !== deporte) continue;
     // La cancha debe permitir esta duración
-    const permitidas = field.duraciones_permitidas?.length ? field.duraciones_permitidas : [60];
-    if (!permitidas.includes(duracion)) continue;
+    if (!duracionesDe(field).includes(duracion)) continue;
 
     const apertura = field.hora_apertura || '08:00';
-    const cierre   = field.hora_cierre   || '22:00';
-    const allHoras = generateSlots(apertura, cierre);
-    const horasSet = new Set(allHoras);
+    // Ocupación real por rango (services/disponibilidad): valida el turno COMPLETO, no solo la hora de inicio
+    const ocupados = await disp.intervalosOcupados(field, fecha);
 
-    const ocupados = await TimeSlot.findAll({
-      where: { field_id: field.id, fecha, estado: 'ocupado' },
-      attributes: ['hora'],
-    });
-    const ocupadosSet = new Set(ocupados.map(s => s.hora));
-
-    for (const hora of allHoras) {
-      if (!hora.endsWith(':00')) continue;
-      // Todos los slots de 60' (horas completas) que ocupa el turno
-      const chunk = Array.from({ length: slotsNecesarios }, (_, i) => addMinutes(hora, i * 60));
-      const cabe   = chunk.every(h => horasSet.has(h));       // dentro del horario
-      const libre  = chunk.every(h => !ocupadosSet.has(h));   // sin ocupar
-      if (!cabe || !libre || isPast(fecha, hora, apertura)) continue;
+    for (const hora of disp.inicios(field, duracion, paso)) {
+      if (!disp.turnoLibre(field, ocupados, hora, duracion).ok || isPast(fecha, hora, apertura)) continue;
       (byHour[hora] ??= []).push({
         fieldId: field.id, nombre: field.nombre, deporte: field.deporte,
         superficie: field.superficie, identificador: field.identificador,
@@ -403,28 +401,19 @@ async function getAvailableByHour(fecha, complexId, duracion = 60, deporte = nul
  */
 async function getOccupiedByHour(fecha, complexId, duracion = 60, deporte = null) {
   const fields = await Field.findAll({ where: { complex_id: complexId, activa: true }, order: [['nombre', 'ASC']] });
-  const slotsNecesarios = Math.max(1, Math.ceil(duracion / 60));
+  const paso = await intervaloDe(complexId);
   const byHour = {};
 
   for (const field of fields) {
     if (deporte && (field.deporte || 'otro') !== deporte) continue;
-    const permitidas = field.duraciones_permitidas?.length ? field.duraciones_permitidas : [60];
-    if (!permitidas.includes(duracion)) continue;
+    if (!duracionesDe(field).includes(duracion)) continue;
 
     const apertura = field.hora_apertura || '08:00';
-    const cierre   = field.hora_cierre   || '22:00';
-    const allHoras = generateSlots(apertura, cierre);
-    const horasSet = new Set(allHoras);
+    const ocupados = await disp.intervalosOcupados(field, fecha);
 
-    const ocupados = await TimeSlot.findAll({ where: { field_id: field.id, fecha, estado: 'ocupado' }, attributes: ['hora'] });
-    const ocupadosSet = new Set(ocupados.map(s => s.hora));
-
-    for (const hora of allHoras) {
-      if (!hora.endsWith(':00')) continue;
-      const chunk = Array.from({ length: slotsNecesarios }, (_, i) => addMinutes(hora, i * 60));
-      const cabe    = chunk.every(h => horasSet.has(h));
-      const ocupado = chunk.some(h => ocupadosSet.has(h));   // al menos un slot tomado
-      if (!cabe || !ocupado || isPast(fecha, hora, apertura)) continue;
+    for (const hora of disp.inicios(field, duracion, paso)) {
+      // Dentro del horario y futuro, pero pisado (al menos en parte) por otra ocupación
+      if (disp.turnoLibre(field, ocupados, hora, duracion).motivo !== 'ocupado' || isPast(fecha, hora, apertura)) continue;
       (byHour[hora] ??= []).push({
         fieldId: field.id, nombre: field.nombre, deporte: field.deporte,
         superficie: field.superficie, identificador: field.identificador,
@@ -507,28 +496,15 @@ async function confirmBooking(req, res) {
       return res.status(404).json({ message: 'Cancha no encontrada.' });
     }
 
-    // Calcular todos los slots que ocupa la reserva (duracion / 60 min)
-    const slotsNecesarios = Math.ceil(duracion / 60);
-    const horasAReservar  = Array.from({ length: slotsNecesarios }, (_, i) =>
-      addMinutes(hora_inicio, i * 60)
-    );
-    const hora_fin = addMinutes(hora_inicio, duracion);
+    // Filas que ocupa la reserva + control por rango completo (services/disponibilidad)
+    const horasAReservar = disp.celdas(hora_inicio, Number(duracion));
+    const hora_fin = addMinutes(hora_inicio, Number(duracion));
+    await Field.findByPk(field_id, { transaction: t, lock: t.LOCK.UPDATE });
+    const conflicto = await disp.conflictoReserva(field, fecha, hora_inicio, Number(duracion), { transaction: t });
 
-    // Verificar disponibilidad (con lock para evitar race conditions)
-    const ocupados = await TimeSlot.findAll({
-      where: {
-        field_id,
-        fecha,
-        hora:   { [Op.in]: horasAReservar },
-        estado: 'ocupado',
-      },
-      transaction: t,
-      lock: true,
-    });
-
-    if (ocupados.length > 0) {
+    if (conflicto) {
       await t.rollback();
-      const horas = ocupados.map(s => s.hora).join(', ');
+      const horas = conflicto.horas.join(', ');
       return res.status(409).json({
         message: `El horario ${horas} ya está ocupado. Elegí otro.`,
       });
@@ -964,6 +940,13 @@ async function procesarMensaje(ctx, msg) {
         // Eligió la duración → mostrar horas libres (franja + duración + deporte)
         const [fc, group, deporte, dur] = replyId.replace('dur_', '').split('_');
         await _sendHoursMenu(ctx, from, fechaFromCompact(fc), group, parseInt(dur), deporte);
+        return;
+      }
+
+      if (replyId.startsWith('hrm_')) {
+        // "Más horarios" (horarios cada 30 minutos que no entran en una sola lista)
+        const [fc, group, deporte, dur, desde] = replyId.replace('hrm_', '').split('_');
+        await _sendHoursMenu(ctx, from, fechaFromCompact(fc), group, parseInt(dur), deporte, parseInt(desde) || 0);
         return;
       }
 
@@ -1480,10 +1463,12 @@ async function _sendDurationMenu(ctx, to, fecha, group, deporte) {
   const franja = FRANJAS[group];
   const fc = fechaCompact(fecha);
   const dep = deporte || '';
-  const rows = DURACIONES.map(d => ({
-    id:          `dur_${fc}_${group}_${dep}_${d.min}`,
-    title:       d.label,
-    description: `${d.min} minutos`,
+  // Solo las duraciones habilitadas por alguna cancha activa (del deporte elegido)
+  const ofrecidas = await duracionesOfrecidas(ctx.clubId, deporte || null);
+  const rows = (ofrecidas.length ? ofrecidas : [60]).map(min => ({
+    id:          `dur_${fc}_${group}_${dep}_${min}`,
+    title:       duracionLabel(min),
+    description: `Turno de ${min} minutos`,
   }));
   await send(wa.buildRowsListMessage(to, {
     headerText:   `⏱️ ${formatFechaLabel(fecha)} · ${franja?.label || ''}`.substring(0, 60),
@@ -1496,7 +1481,7 @@ async function _sendDurationMenu(ctx, to, fecha, group, deporte) {
 }
 
 /** Menú de horas libres dentro de una franja+duración+deporte, con sus canchas */
-async function _sendHoursMenu(ctx, to, fecha, group, duracion, deporte) {
+async function _sendHoursMenu(ctx, to, fecha, group, duracion, deporte, desde = 0) {
   const send = p => wa.sendMessage(p, ctx.creds);
   const franja = FRANJAS[group];
   if (!franja) return _sendGroupsMenu(ctx, to, fecha, deporte);
@@ -1545,8 +1530,17 @@ async function _sendHoursMenu(ctx, to, fecha, group, duracion, deporte) {
     // Canchas libres agrupadas por deporte + superficie (ej. "Futb Sint C1 C3")
     description: formatCanchasAgrupadas(byHour[hora]),
   }));
-  // Deja lugar (≤10 filas) para la opción de lista de espera cuando hay ocupados.
-  if (hayOcupados) rows = [...rows.slice(0, 9), waitlistRow];
+  // Máximo 10 filas por lista (WhatsApp). Con horarios cada 30' pueden ser más: "Más horarios" pagina.
+  const extras = hayOcupados ? 1 : 0;
+  const inicio = Math.min(Math.max(0, desde), Math.max(0, rows.length - 1));
+  const lugar = 10 - extras;
+  const hayMas = rows.length - inicio > lugar;
+  const pagina = rows.slice(inicio, inicio + (hayMas ? lugar - 1 : lugar));
+  rows = [
+    ...pagina,
+    ...(hayMas ? [{ id: `hrm_${fc}_${group}_${dep}_${duracion}_${inicio + pagina.length}`, title: '➡️ Más horarios', description: `Desde las ${horas[inicio + pagina.length]} hs` }] : []),
+    ...(hayOcupados ? [waitlistRow] : []),
+  ];
 
   await send(wa.buildRowsListMessage(to, {
     headerText:   `⏰ ${formatFechaLabel(fecha)} · ${franja.label}`.substring(0, 60),
@@ -1719,26 +1713,16 @@ async function _handleConfirm(ctx, from, slotRaw) {
       return;
     }
 
-    // Slots que ocupa la reserva (duracion / 60 min)
-    const slotsNecesarios = Math.ceil(duracion / 60);
-    const horasAReservar  = Array.from({ length: slotsNecesarios }, (_, i) =>
-      addMinutes(hora, i * 60)
-    );
+    // Filas de time_slots que ocupa la reserva y su fin real (09:30 + 90' → 11:00)
+    const horasAReservar = disp.celdas(hora, duracion);
     hora_fin = addMinutes(hora, duracion);
 
-    // Verificar disponibilidad en tiempo real (con lock anti-race)
-    const ocupados = await TimeSlot.findAll({
-      where: {
-        field_id: fieldId,
-        fecha,
-        hora:   { [Op.in]: horasAReservar },
-        estado: 'ocupado',
-      },
-      transaction: t,
-      lock: true,
-    });
+    // Disponibilidad en tiempo real por RANGO completo (con la cancha bloqueada arriba): duración habilitada,
+    // dentro del horario de la cancha y sin pisar ninguna otra ocupación (aunque empiece a otra hora)
+    const enHorario = duracionesDe(field).includes(duracion) && disp.turnoLibre(field, [], hora, duracion).ok;
+    const conflicto = enHorario ? await disp.conflictoReserva(field, fecha, hora, duracion, { transaction: t }) : true;
 
-    if (ocupados.length > 0) {
+    if (conflicto) {
       await t.rollback();
       await send({
         to: from, type: 'text',
@@ -2073,6 +2057,8 @@ async function _handleTextCancel(ctx, from, bookingId) {
 
 module.exports = {
   procesarMensaje,
+  // pruebas: disponibilidad que ofrece el chatbot (duración + intervalo del complejo)
+  _getAvailableByHour: getAvailableByHour, _getOccupiedByHour: getOccupiedByHour, _duracionesOfrecidas: duracionesOfrecidas, _intervaloDe: intervaloDe,
   // Canal web (services/chat/webChatService): inicio del flujo y estado "esperando nombre" persistible
   _sendDaysMenu,
   turnosProximos,

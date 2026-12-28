@@ -359,7 +359,7 @@ async function cerrarTodo() {
 
 module.exports = {
   conectar, estado, desconectar, enviarTexto, enviarImagen, sesionValida, restaurarTodas, numeroDeJid,
-  politica, vigilar, iniciarVigilancia, cerrarTodo,
+  politica, vigilar, iniciarVigilancia, cerrarTodo, crearSocket,
   setSocketFactory: (f) => { socketFactory = f; },
   setTextoVinculado: (f) => { textoVinculado = f; },
   _sesiones: sesiones,

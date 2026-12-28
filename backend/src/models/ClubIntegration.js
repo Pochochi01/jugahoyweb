@@ -35,6 +35,9 @@ const ClubIntegration = sequelize.define('ClubIntegration', {
   // (sesión de WhatsApp Web). Solo lo edita el superadmin.
   wa_provider: { type: DataTypes.ENUM('meta', 'baileys'), allowNull: false, defaultValue: 'meta' },
 
+  // Chatbot: cada cuántos minutos se ofrecen horarios de inicio (60 = en punto; 30 = también y media)
+  chatbot_intervalo: { type: DataTypes.TINYINT.UNSIGNED, allowNull: false, defaultValue: 60 },
+
   activo: { type: DataTypes.BOOLEAN, defaultValue: true },
 }, {
   tableName: 'club_integrations',

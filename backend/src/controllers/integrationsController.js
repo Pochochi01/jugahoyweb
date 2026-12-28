@@ -157,6 +157,8 @@ async function getChatbot(req, res) {
         vencido: meta.expired,
       },
       baileys: await baileys.estado(clubId),
+      // Intervalo de horarios que ofrece el chatbot (60 = en punto, comportamiento histórico; 30 = también y media)
+      chatbot_intervalo: require('../services/disponibilidad').intervaloValido(integ?.chatbot_intervalo),
     });
   } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 }
@@ -169,7 +171,14 @@ async function getChatbot(req, res) {
 async function updateChatbot(req, res) {
   try {
     const clubId = Number(req.params.complexId);
-    const { chat_provider, meta_phone_number_id, meta_access_token } = req.body || {};
+    const { chat_provider, meta_phone_number_id, meta_access_token, chatbot_intervalo } = req.body || {};
+    // Solo el intervalo de horarios (no cambia el proveedor ni sus credenciales)
+    if (chatbot_intervalo !== undefined && chat_provider === undefined) {
+      if (![60, 30].includes(Number(chatbot_intervalo))) return res.status(400).json({ message: 'El intervalo de horarios debe ser 60 o 30 minutos.' });
+      await integrations.upsertIntegration(clubId, { chatbot_intervalo: Number(chatbot_intervalo) });
+      console.log(`[chatbot] club ${clubId} · intervalo de horarios: cada ${Number(chatbot_intervalo)} min`);
+      return res.json({ ok: true, chatbot_intervalo: Number(chatbot_intervalo), message: `Horarios del chatbot cada ${Number(chatbot_intervalo)} minutos.` });
+    }
     if (!['meta', 'baileys'].includes(chat_provider)) return res.status(400).json({ message: 'Elegí el proveedor: Meta API o Baileys.' });
     if (chat_provider === 'baileys' && !baileysHabilitado()) return sinBaileys(res);
     const integ = await integrations.getIntegration(clubId);

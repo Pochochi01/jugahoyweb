@@ -204,7 +204,10 @@ async function crearClase(profesor, data) {
   return sequelize.transaction(async (t) => {
     // Turnos de la agenda: ninguno ocupado. Lock → serializa con reservas simultáneas.
     const existentes = await TimeSlot.findAll({ where: { field_id: fieldId, fecha, hora: horas }, lock: t.LOCK.UPDATE, transaction: t });
-    if (existentes.some(s => s.estado === 'ocupado') || chocan(ocup.get(`${fieldId}|${fecha}`)?.filter(o => o[2] === 'torneo'), ini, fin)) {
+    // Reservas por rango real (también turnos que empiezan a la media hora: services/disponibilidad)
+    const cancha = await Field.findByPk(fieldId, { attributes: ['id', 'hora_apertura', 'hora_cierre'], transaction: t });
+    const solapa = cancha && await require('../disponibilidad').conflictoReserva(cancha, fecha, hora, duracion, { transaction: t });
+    if (existentes.some(s => s.estado === 'ocupado') || solapa || chocan(ocup.get(`${fieldId}|${fecha}`)?.filter(o => o[2] === 'torneo'), ini, fin)) {
       throw httpError(409, 'La cancha ya está ocupada en ese horario.');
     }
 
